@@ -48,6 +48,22 @@ All rows below are still measured with Adaptive KG. Continue and Cline are used 
 | `ContinueDotDev/continue` | 2276 | 8174 nodes / 13747 edges | 1.89s | 0.188s | 0.360s | 0.600s | 0.025s |
 | `cline/cline` | 2915 | 12871 nodes / 24749 edges | 2.73s | 0.301s | 0.579s | 0.775s | 0.033s |
 
+## Baseline Comparison
+
+This is the direct comparison that matters for development. Lower is better.
+
+| Workload | KG vs Keyword Query | KG vs Flat Query | What It Means |
+| --- | ---: | ---: | --- |
+| `ContinueDotDev/continue` | KG is 1.67x faster | KG is 14.5x slower | KG beats plain lexical chunks while returning symbols/graph context; flat chunks are much faster raw lookup. |
+| `cline/cline` | KG is 1.34x faster | KG is 17.5x slower | KG still beats keyword on a real agent repo, but query indexing needs work before large graph UX feels instant. |
+
+Build/index comparison:
+
+| Workload | KG Cold Index | KG Warm Incremental | Keyword Build | Flat Build |
+| --- | ---: | ---: | ---: | ---: |
+| `ContinueDotDev/continue` | 1.89s | 0.188s | 0.091s | 1.33s |
+| `cline/cline` | 2.73s | 0.301s | 0.116s | 1.68s |
+
 ## Interpretation
 
 - Indexing is already acceptable for interactive developer use on real AI-coding-extension repos: under 3 seconds cold on the largest tested workload and under 0.31 seconds when unchanged.

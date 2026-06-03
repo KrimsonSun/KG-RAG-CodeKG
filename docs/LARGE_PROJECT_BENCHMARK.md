@@ -19,6 +19,22 @@ PYTHONPATH=src python -m scripts.benchmark_repo_memory \
 | `microsoft/vscode` | 12920 | 51644 nodes / 78520 edges | 16.92s | 1.80s | 2.78s | 7.45s | 0.250s |
 | `django/django` | 3814 | 45855 nodes / 74846 edges | 14.20s | 0.90s | 3.50s | 1.49s | 0.053s |
 
+## Baseline Comparison
+
+Lower is better.
+
+| Workload | KG vs Keyword Query | KG vs Flat Query | What It Means |
+| --- | ---: | ---: | --- |
+| `microsoft/vscode` | KG is 2.68x faster | KG is 11.1x slower | KG scales better than lexical chunks for this huge TS/JS repo, but flat chunk lookup is still much faster. |
+| `django/django` | KG is 2.35x slower | KG is 66.0x slower | Python graph extraction creates many typed nodes; query needs an inverted index/path routing before large Python repos feel good. |
+
+Build/index comparison:
+
+| Workload | KG Cold Index | KG Warm Incremental | Keyword Build | Flat Build |
+| --- | ---: | ---: | ---: | ---: |
+| `microsoft/vscode` | 16.92s | 1.80s | 0.99s | 16.26s |
+| `django/django` | 14.20s | 0.90s | 0.36s | 3.17s |
+
 ## Interpretation
 
 - Cold indexing is acceptable for a background job on large repos, but not something the extension should block the UI on.
