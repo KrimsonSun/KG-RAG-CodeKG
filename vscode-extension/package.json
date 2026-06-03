@@ -2,7 +2,7 @@
   "name": "adaptive-kg-rag",
   "displayName": "Adaptive KG-RAG Beta",
   "description": "Index a workspace into a lightweight code knowledge graph and query symbols from VS Code.",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "publisher": "adaptive-kg",
   "engines": {
     "vscode": "^1.85.0"
@@ -112,6 +112,11 @@
           "type": "number",
           "default": 1,
           "description": "Graph expansion hops for workspace queries."
+        },
+        "adaptiveKg.maxPayloadTokens": {
+          "type": "number",
+          "default": 12000,
+          "description": "Approximate token budget for each query response sent to an agent or shown in VS Code."
         },
         "adaptiveKg.useApiServer": {
           "type": "boolean",

@@ -17,6 +17,12 @@ const I18N = {
     exportMissing: "Export missing",
     mcpReady: "MCP configured",
     mcpMissing: "MCP not configured",
+    project: "Project",
+    graphPath: "Graph file",
+    exportPath: "Agent export",
+    storage: "KG footprint",
+    queryBudget: "Query budget",
+    contextShare: "of 100M context",
     nodes: "nodes",
     edges: "edges",
     pendingUpdates: "Pending updates",
@@ -43,6 +49,12 @@ const I18N = {
     exportMissing: "导出缺失",
     mcpReady: "MCP 已配置",
     mcpMissing: "MCP 未配置",
+    project: "当前项目",
+    graphPath: "图文件",
+    exportPath: "Agent 导出",
+    storage: "KG 占用",
+    queryBudget: "查询预算",
+    contextShare: "占 100M 上下文",
     nodes: "节点",
     edges: "边",
     pendingUpdates: "待处理更新",
@@ -151,6 +163,7 @@ async function queryWorkspace() {
     query,
     top_k: config.get("topK", 5),
     hops: config.get("hops", 1),
+    max_payload_tokens: config.get("maxPayloadTokens", 12000),
     ensure_indexed: true
   }) || await runCodeCli([
     "query",
@@ -160,7 +173,9 @@ async function queryWorkspace() {
     "--top-k",
     String(config.get("topK", 5)),
     "--hops",
-    String(config.get("hops", 1))
+    String(config.get("hops", 1)),
+    "--max-payload-tokens",
+    String(config.get("maxPayloadTokens", 12000))
   ]);
   if (!result) return;
 
@@ -173,6 +188,12 @@ async function queryWorkspace() {
     const nodeCount = result.subgraph.node_count ?? result.subgraph.nodes;
     const edgeCount = result.subgraph.edge_count ?? result.subgraph.edges;
     output.appendLine(`Expanded subgraph: nodes=${nodeCount} edges=${edgeCount}`);
+    if (result.subgraph.budget) {
+      output.appendLine(
+        `Payload budget: estimated_tokens=${result.subgraph.budget.estimated_tokens} ` +
+        `max=${result.subgraph.budget.max_payload_tokens}`
+      );
+    }
   }
   output.show(true);
 
@@ -803,6 +824,11 @@ function renderSidebarHtml(status, hasWorkspace, mcpStatus) {
   const graphReady = Boolean(status?.graph_exists);
   const exportReady = Boolean(status?.agent_export_exists);
   const mcpReady = Boolean(mcpStatus?.configured);
+  const storage = status?.storage_profile || {};
+  const config = vscode.workspace.getConfiguration("adaptiveKg");
+  const queryBudget = config.get("maxPayloadTokens", status?.query_defaults?.max_payload_tokens || 12000);
+  const root = status?.root || "";
+  const projectName = root ? path.basename(root) : "";
   return `<!doctype html>
 <html lang="${getLanguage()}">
 <head>
@@ -832,6 +858,20 @@ function renderSidebarHtml(status, hasWorkspace, mcpStatus) {
       letter-spacing: -0.02em;
     }
     .muted { color: var(--muted); font-size: 12px; line-height: 1.45; }
+    .project-name {
+      margin-top: 10px;
+      font-size: 16px;
+      font-weight: 800;
+      color: var(--accent);
+      overflow-wrap: anywhere;
+    }
+    .pathline {
+      margin-top: 4px;
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1.35;
+      overflow-wrap: anywhere;
+    }
     .card {
       margin-top: 12px;
       padding: 12px;
@@ -903,6 +943,11 @@ function renderSidebarHtml(status, hasWorkspace, mcpStatus) {
   <div class="muted">${escapeHtml(L.sidebarSubtitle)}</div>
   ${hasWorkspace ? `
     <div class="card">
+      <div class="muted">${escapeHtml(L.project)}</div>
+      <div class="project-name">${escapeHtml(projectName || root || "Workspace")}</div>
+      <div class="pathline">${escapeHtml(root)}</div>
+    </div>
+    <div class="card">
       <span class="pill ${graphReady ? "ready" : ""}">${graphReady ? escapeHtml(L.graphReady) : escapeHtml(L.noGraph)}</span>
       <span class="pill ${exportReady ? "ready" : ""}">${exportReady ? escapeHtml(L.exportReady) : escapeHtml(L.exportMissing)}</span>
       <span class="pill ${mcpReady ? "ready" : ""}" title="${escapeHtml(mcpStatus?.configPath || "")}">${mcpReady ? escapeHtml(L.mcpReady) : escapeHtml(L.mcpMissing)}</span>
@@ -911,6 +956,16 @@ function renderSidebarHtml(status, hasWorkspace, mcpStatus) {
         <div><strong>${summary.edges ?? 0}</strong><span class="muted">${escapeHtml(L.edges)}</span></div>
       </div>
       <div class="muted" style="margin-top:10px;">${escapeHtml(L.pendingUpdates)}: ${status?.pending_updates ?? 0}</div>
+    </div>
+    <div class="card">
+      <div class="muted" style="margin-bottom:6px;">${escapeHtml(L.storage)}</div>
+      <div class="row"><span>graph.pkl</span><strong>${escapeHtml(formatMiB(storage.graph_pickle_mib))}</strong></div>
+      <div class="row"><span>agent export</span><strong>${escapeHtml(formatMiB(storage.agent_export_mib))}</strong></div>
+      <div class="row"><span>export tokens</span><strong>${escapeHtml(formatTokens(storage.agent_export_est_tokens))}</strong></div>
+      <div class="row"><span>${escapeHtml(L.contextShare)}</span><strong>${escapeHtml(formatPercent(storage.context_window_percent))}</strong></div>
+      <div class="row"><span>${escapeHtml(L.queryBudget)}</span><strong>${escapeHtml(formatTokens(queryBudget))}</strong></div>
+      <div class="pathline">${escapeHtml(L.graphPath)}: ${escapeHtml(status?.graph_path || "")}</div>
+      <div class="pathline">${escapeHtml(L.exportPath)}: ${escapeHtml(status?.agent_export_dir || "")}</div>
     </div>
     <div class="card">
       <button class="primary" data-command="adaptiveKg.indexWorkspace" data-refresh="true">${escapeHtml(L.indexWorkspace)}</button>
@@ -1028,6 +1083,27 @@ function tomlString(value) {
 
 function tomlArray(values) {
   return `[${values.map(tomlString).join(", ")}]`;
+}
+
+function formatMiB(value) {
+  const number = Number(value || 0);
+  if (number >= 100) return `${number.toFixed(1)} MiB`;
+  if (number >= 10) return `${number.toFixed(2)} MiB`;
+  return `${number.toFixed(3)} MiB`;
+}
+
+function formatTokens(value) {
+  const number = Number(value || 0);
+  if (number >= 1_000_000) return `${(number / 1_000_000).toFixed(2)}M`;
+  if (number >= 1_000) return `${(number / 1_000).toFixed(1)}k`;
+  return String(Math.round(number));
+}
+
+function formatPercent(value) {
+  const number = Number(value || 0);
+  if (number >= 1) return `${number.toFixed(2)}%`;
+  if (number > 0) return `${number.toFixed(3)}%`;
+  return "0%";
 }
 
 function contextDisposeProcess(proc) {

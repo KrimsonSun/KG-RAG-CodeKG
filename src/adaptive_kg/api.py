@@ -28,6 +28,7 @@ DEFAULT_MAX_SUBGRAPH_EDGES = 160
 DEFAULT_MAX_PAYLOAD_TOKENS = 12_000
 DEFAULT_PAYLOAD_DESCRIPTION_CHARS = 1_600
 DEFAULT_PAYLOAD_METADATA_CHARS = 600
+DEFAULT_CONTEXT_WINDOW_TOKENS = 100_000_000
 
 
 class KGService:
@@ -245,6 +246,14 @@ class KGService:
             "pending_updates_path": str(pending_path),
             "pending_updates": _count_jsonl(pending_path),
             "summary": summary,
+            "storage_profile": _storage_profile(graph_file, graph_dir),
+            "query_defaults": {
+                "top_k": 5,
+                "hops": 1,
+                "max_subgraph_nodes": DEFAULT_MAX_SUBGRAPH_NODES,
+                "max_subgraph_edges": DEFAULT_MAX_SUBGRAPH_EDGES,
+                "max_payload_tokens": DEFAULT_MAX_PAYLOAD_TOKENS,
+            },
             "manifest": manifest,
         }
 
@@ -513,6 +522,34 @@ def _compact_hit_payload(payload: dict[str, Any], *, description_chars: int, kee
 
 def _estimated_json_tokens(payload: object) -> int:
     return max(1, round(len(json.dumps(payload, ensure_ascii=False, separators=(",", ":"))) / 4))
+
+
+def _storage_profile(graph_path: Path, export_dir: Path) -> dict[str, Any]:
+    graph_bytes = graph_path.stat().st_size if graph_path.exists() else 0
+    export_bytes = _agent_export_size_bytes(export_dir) if export_dir.exists() else 0
+    export_tokens = _estimated_tokens_from_bytes(export_bytes)
+    return {
+        "graph_pickle_bytes": graph_bytes,
+        "graph_pickle_mib": graph_bytes / (1024 * 1024),
+        "agent_export_bytes": export_bytes,
+        "agent_export_mib": export_bytes / (1024 * 1024),
+        "agent_export_est_tokens": export_tokens,
+        "context_window_est_tokens": DEFAULT_CONTEXT_WINDOW_TOKENS,
+        "context_window_percent": (export_tokens / DEFAULT_CONTEXT_WINDOW_TOKENS * 100)
+        if DEFAULT_CONTEXT_WINDOW_TOKENS else 0,
+    }
+
+
+def _agent_export_size_bytes(root: Path) -> int:
+    total = 0
+    for path in root.rglob("*"):
+        if path.is_file() and path.suffix.lower() in {".json", ".jsonl", ".md", ".txt"}:
+            total += path.stat().st_size
+    return total
+
+
+def _estimated_tokens_from_bytes(byte_count: int) -> int:
+    return max(1, round(byte_count / 4)) if byte_count else 0
 
 
 def _hit_payload(rank: int, hit: RetrievalHit) -> dict[str, Any]:
