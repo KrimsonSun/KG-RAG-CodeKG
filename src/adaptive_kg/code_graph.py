@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from bisect import bisect_right
 import hashlib
 import os
 import re
@@ -78,15 +79,16 @@ class CodeGraphIndexer:
 
     def index(self, root: str | Path) -> IndexStats:
         root_path = Path(root).resolve()
-        nodes, edges = self.extract(root_path)
+        indexable_files = self._iter_indexable_files(root_path)
+        nodes, edges = self.extract(root_path, all_indexable_files=indexable_files)
         self.writer.write(nodes, edges)
-        self._store_manifest(root_path, self._file_hashes(root_path, self._iter_indexable_files(root_path)))
+        self._store_manifest(root_path, self._file_hashes(root_path, indexable_files))
         return IndexStats(
             nodes_seen=len(nodes),
             edges_seen=len(edges),
             graph_nodes=len(self.graph.nodes),
             graph_edges=len(self.graph.edges),
-            changed_files=len(self._iter_indexable_files(root_path)),
+            changed_files=len(indexable_files),
         )
 
     def index_incremental(self, root: str | Path) -> IndexStats:
@@ -111,29 +113,45 @@ class CodeGraphIndexer:
             self.graph.remove_nodes_by_path(rel)
             self.graph.remove_edges_by_metadata("source_path", rel)
 
-        changed_files = [root_path / rel for rel in sorted(changed_rels)]
         nodes: list[NodeCandidate] = []
         edges: list[EdgeCandidate] = []
-        for rel in sorted(changed_rels):
-            path = root_path / rel
-            if not path.exists():
-                continue
+        changed_files = [root_path / rel for rel in sorted(changed_rels) if (root_path / rel).exists()]
+        new_external_ids_by_path: dict[str, set[str]] = {}
+        if changed_files:
             file_nodes, file_edges = self.extract(
                 root_path,
-                file_paths=[path],
+                file_paths=changed_files,
                 include_cross_file_edges=False,
                 include_repository=False,
             )
-            new_external_ids = {node.external_id for node in file_nodes if node.external_id}
+            for node in file_nodes:
+                rel = str(node.metadata.get("path", ""))
+                if rel and node.external_id:
+                    new_external_ids_by_path.setdefault(rel, set()).add(node.external_id)
+
+            for rel in sorted(changed_rels):
+                new_external_ids = new_external_ids_by_path.get(rel, set())
+                if not new_external_ids:
+                    continue
+                stale_node_ids = [
+                    node.id for node in self.graph.nodes.values()
+                    if node.metadata.get("path") == rel
+                    and node.metadata.get("external_id") not in new_external_ids
+                ]
+                self.graph.remove_nodes(stale_node_ids)
+                self.graph.remove_edges_by_metadata("source_path", rel)
+            nodes.extend(file_nodes)
+            edges.extend(file_edges)
+
+        for rel in sorted(changed_rels):
+            if rel in new_external_ids_by_path:
+                continue
             stale_node_ids = [
                 node.id for node in self.graph.nodes.values()
                 if node.metadata.get("path") == rel
-                and node.metadata.get("external_id") not in new_external_ids
             ]
             self.graph.remove_nodes(stale_node_ids)
             self.graph.remove_edges_by_metadata("source_path", rel)
-            nodes.extend(file_nodes)
-            edges.extend(file_edges)
 
         if changed_files or deleted_rels:
             cross_nodes, cross_edges = self.extract(root_path, file_paths=[], all_indexable_files=current_files)
@@ -172,11 +190,18 @@ class CodeGraphIndexer:
             ))
         edges: list[EdgeCandidate] = []
 
-        indexable_files = self._iter_indexable_files(root) if all_indexable_files is None else sorted(all_indexable_files)
+        if all_indexable_files is not None:
+            indexable_files = sorted(all_indexable_files)
+        elif include_cross_file_edges or file_paths is None:
+            indexable_files = self._iter_indexable_files(root)
+        else:
+            indexable_files = sorted(file_paths)
         files_to_extract = indexable_files if file_paths is None else sorted(file_paths)
         for path in files_to_extract:
             if path.stat().st_size > self.max_file_bytes:
                 continue
+            node_start = len(nodes)
+            edge_start = len(edges)
             rel = path.relative_to(root).as_posix()
             text = _read_text(path)
             file_id = f"file:{rel}"
@@ -206,10 +231,10 @@ class CodeGraphIndexer:
                 nodes.extend(java_nodes)
                 edges.extend(java_edges)
 
-            for node in nodes:
+            for node in nodes[node_start:]:
                 if node.metadata.get("path") == rel:
                     node.metadata.setdefault("source_path", rel)
-            for edge in edges:
+            for edge in edges[edge_start:]:
                 edge.metadata.setdefault("source_path", rel)
 
         if not include_cross_file_edges:
@@ -698,6 +723,7 @@ def _javascript_symbol_candidates(
     nodes: list[NodeCandidate] = []
     edges: list[EdgeCandidate] = []
     local_defs: dict[str, str] = {}
+    symbol_offsets: list[tuple[int, str]] = []
 
     for kind, regex in (
         ("Class", _JS_CLASS_RE),
@@ -709,6 +735,7 @@ def _javascript_symbol_candidates(
             line = text.count("\n", 0, match.start()) + 1
             external_id = f"symbol:{rel}:{name}"
             local_defs[name] = external_id
+            symbol_offsets.append((match.start(), external_id))
             nodes.append(
                 NodeCandidate(
                     type=kind,
@@ -720,8 +747,9 @@ def _javascript_symbol_candidates(
             )
             edges.append(EdgeCandidate(file_id, external_id, "DEFINES"))
 
+    symbol_offsets.sort()
     for match in re.finditer(r"\b([A-Za-z_$][\w$]*)\s*\(", text):
-        caller = _nearest_js_symbol(text, match.start(), local_defs)
+        caller = _nearest_js_symbol(match.start(), symbol_offsets)
         callee = local_defs.get(match.group(1))
         if caller is not None and callee is not None and caller != callee:
             edges.append(EdgeCandidate(caller, callee, "CALLS"))
@@ -782,15 +810,13 @@ def _resolve_js_relative_module(rel: str, module: str, rels: set[str]) -> str | 
     return None
 
 
-def _nearest_js_symbol(text: str, offset: int, local_defs: dict[str, str]) -> str | None:
-    best: tuple[int, str] | None = None
-    for name, external_id in local_defs.items():
-        for regex in (_JS_CLASS_RE, _JS_FUNCTION_RE, _JS_CONST_FUNCTION_RE):
-            for match in regex.finditer(text):
-                if match.group(1) == name and match.start() <= offset:
-                    if best is None or match.start() > best[0]:
-                        best = (match.start(), external_id)
-    return best[1] if best is not None else None
+def _nearest_js_symbol(offset: int, symbol_offsets: list[tuple[int, str]]) -> str | None:
+    """Return the nearest preceding JS/TS symbol without rescanning the file."""
+
+    index = bisect_right(symbol_offsets, (offset, "\uffff")) - 1
+    if index < 0:
+        return None
+    return symbol_offsets[index][1]
 
 
 _JAVA_TYPE_RE = re.compile(

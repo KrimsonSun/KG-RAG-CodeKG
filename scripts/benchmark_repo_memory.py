@@ -1,0 +1,188 @@
+"""Benchmark Adaptive KG repo-memory indexing and retrieval on local repos.
+
+The benchmark is intentionally offline: no model/API calls and no network. It
+compares the product path against two lightweight local baselines:
+
+- keyword chunks
+- flat vector chunks
+
+Example:
+    PYTHONPATH=src python -m scripts.benchmark_repo_memory . cache/bench_repos/vscode-extension-samples
+    PYTHONPATH=src python -m scripts.benchmark_repo_memory . --json --out cache/benchmark.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import statistics
+import tempfile
+import time
+from pathlib import Path
+from typing import Callable
+
+from adaptive_kg.api import KGService
+from adaptive_kg.baselines import FlatVectorChunkRetriever, KeywordChunkRetriever
+from adaptive_kg.encoder import HashingTextEncoder
+
+
+DEFAULT_QUERIES = [
+    "where is the extension activated",
+    "where are commands registered",
+    "where is workspace state read",
+    "where is graph or index status shown",
+    "where is configuration loaded",
+]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("roots", nargs="+", type=Path, help="Repository roots to benchmark")
+    parser.add_argument("--query", action="append", dest="queries", help="Query to benchmark. Can be repeated.")
+    parser.add_argument("--top-k", type=int, default=5)
+    parser.add_argument("--hops", type=int, default=1)
+    parser.add_argument("--json", action="store_true", help="Emit JSON only")
+    parser.add_argument("--out", type=Path, help="Optional path to write the JSON benchmark payload")
+    args = parser.parse_args()
+
+    queries = args.queries or DEFAULT_QUERIES
+    results = [
+        benchmark_repo(root.resolve(), queries=queries, top_k=args.top_k, hops=args.hops)
+        for root in args.roots
+    ]
+    payload = {"repos": results}
+    if args.out is not None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        _print_report(results)
+        if args.out is not None:
+            print(f"\nWrote JSON benchmark payload to {args.out}")
+    return 0
+
+
+def benchmark_repo(root: Path, *, queries: list[str], top_k: int, hops: int) -> dict:
+    service = KGService()
+    with tempfile.TemporaryDirectory(prefix="adaptive-kg-bench-") as tmpdir:
+        graph_path = Path(tmpdir) / "graph.pkl"
+        cold, cold_result = _timed(lambda: service.index_workspace(
+            root,
+            graph_path=graph_path,
+            incremental=True,
+            agent_export=False,
+        ))
+        warm, warm_result = _timed(lambda: service.index_workspace(
+            root,
+            graph_path=graph_path,
+            incremental=True,
+            agent_export=False,
+        ))
+        kg_timings = []
+        kg_hits = []
+        for query in queries:
+            elapsed, result = _timed(lambda q=query: service.query(
+                q,
+                root=root,
+                graph_path=graph_path,
+                top_k=top_k,
+                hops=hops,
+                ensure_indexed=False,
+            ))
+            kg_timings.append(elapsed)
+            kg_hits.append(_hit_summary(result["hits"]))
+
+        keyword_build, keyword = _timed(lambda: KeywordChunkRetriever.from_root(root))
+        keyword_timings = []
+        keyword_hits = []
+        for query in queries:
+            elapsed, hits = _timed(lambda q=query: keyword.search(q, top_k=top_k))
+            keyword_timings.append(elapsed)
+            keyword_hits.append([hit.chunk.id for hit in hits])
+
+        encoder = HashingTextEncoder(dim=512)
+        flat_build, flat = _timed(lambda: FlatVectorChunkRetriever.from_root(root, encoder=encoder))
+        flat_timings = []
+        flat_hits = []
+        for query in queries:
+            elapsed, hits = _timed(lambda q=query: flat.search(q, top_k=top_k))
+            flat_timings.append(elapsed)
+            flat_hits.append([hit.chunk.id for hit in hits])
+
+    return {
+        "root": str(root),
+        "stats": cold_result["stats"],
+        "cold_index_s": cold,
+        "warm_incremental_s": warm,
+        "warm_changed_files": warm_result["stats"]["changed_files"],
+        "warm_unchanged_files": warm_result["stats"]["unchanged_files"],
+        "queries": queries,
+        "kg_query_s": _timing_summary(kg_timings),
+        "keyword_build_s": keyword_build,
+        "keyword_query_s": _timing_summary(keyword_timings),
+        "flat_build_s": flat_build,
+        "flat_query_s": _timing_summary(flat_timings),
+        "sample_hits": {
+            "kg": kg_hits[:3],
+            "keyword": keyword_hits[:3],
+            "flat": flat_hits[:3],
+        },
+    }
+
+
+def _timed(fn: Callable):
+    start = time.perf_counter()
+    result = fn()
+    return time.perf_counter() - start, result
+
+
+def _timing_summary(values: list[float]) -> dict[str, float]:
+    if not values:
+        return {"mean": 0.0, "median": 0.0, "min": 0.0, "max": 0.0}
+    return {
+        "mean": statistics.fmean(values),
+        "median": statistics.median(values),
+        "min": min(values),
+        "max": max(values),
+    }
+
+
+def _hit_summary(hits: list[dict]) -> list[str]:
+    return [
+        f"{hit.get('type')}:{hit.get('name')}@{hit.get('path') or ''}"
+        for hit in hits
+    ]
+
+
+def _print_report(results: list[dict]) -> None:
+    for result in results:
+        stats = result["stats"]
+        print(f"\nRepo: {result['root']}")
+        print(
+            f"  graph: nodes={stats['graph_nodes']} edges={stats['graph_edges']} "
+            f"changed_files={stats['changed_files']}"
+        )
+        print(f"  cold index: {result['cold_index_s']:.3f}s")
+        print(
+            f"  warm incremental: {result['warm_incremental_s']:.3f}s "
+            f"(changed={result['warm_changed_files']}, unchanged={result['warm_unchanged_files']})"
+        )
+        print(
+            "  query mean: "
+            f"kg={result['kg_query_s']['mean']:.4f}s "
+            f"keyword={result['keyword_query_s']['mean']:.4f}s "
+            f"flat={result['flat_query_s']['mean']:.4f}s"
+        )
+        print(
+            "  baseline build: "
+            f"keyword={result['keyword_build_s']:.3f}s "
+            f"flat={result['flat_build_s']:.3f}s"
+        )
+        print("  sample KG hits:")
+        for query, hits in zip(result["queries"][:3], result["sample_hits"]["kg"]):
+            print(f"    {query!r}: {hits[:3]}")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

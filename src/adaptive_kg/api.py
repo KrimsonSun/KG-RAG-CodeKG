@@ -80,7 +80,12 @@ class KGService:
         graph = self._load_graph(graph_file)
         retriever = GraphRetriever(graph, self.encoder, lexical_prefilter=self.lexical_prefilter)
         hits = retriever.search(query, top_k=top_k, node_types=node_types)
-        subgraph = retriever.retrieve(query, top_k=top_k, hops=hops, node_types=node_types)
+        seed_ids = [hit.node.id for hit in hits]
+        expanded = graph.neighbors(seed_ids, hops=hops)
+        subgraph = graph.induced_subgraph(
+            expanded,
+            seed_scores={hit.node.id: hit.score for hit in hits},
+        )
         return {
             "query": query,
             "graph_path": str(graph_file),
