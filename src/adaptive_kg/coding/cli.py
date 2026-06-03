@@ -1,0 +1,165 @@
+"""Installable command-line entry point for the coding-agent KG tool."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
+
+from adaptive_kg.api import KGService, serve
+from adaptive_kg.coding.mcp import serve_stdio
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+
+    if args.command == "mcp":
+        serve_stdio(default_root=args.root)
+        return 0
+
+    if args.command == "serve":
+        print(f"Adaptive KG API listening on http://{args.host}:{args.port}", flush=True)
+        serve(args.host, args.port)
+        return 0
+
+    service = KGService()
+    if args.command == "index":
+        result = service.index_workspace(
+            args.root,
+            graph_path=args.graph_path,
+            incremental=not args.no_incremental,
+            agent_export=not args.no_agent_export,
+        )
+        _emit(result, json_output=args.json)
+        return 0
+
+    if args.command == "query":
+        result = service.query(
+            args.query,
+            root=args.root,
+            graph_path=args.graph_path,
+            top_k=args.top_k,
+            hops=args.hops,
+            ensure_indexed=not args.no_ensure_indexed,
+        )
+        _emit(result, json_output=args.json)
+        return 0
+
+    if args.command == "summary":
+        result = service.summary(root=args.root, graph_path=args.graph_path)
+        _emit(result, json_output=args.json)
+        return 0
+
+    if args.command == "status":
+        result = service.status(root=args.root, graph_path=args.graph_path)
+        _emit(result, json_output=args.json)
+        return 0
+
+    if args.command == "pending-updates":
+        result = service.pending_updates(root=args.root, graph_path=args.graph_path, limit=args.limit)
+        _emit(result, json_output=args.json)
+        return 0
+
+    if args.command == "delete-path":
+        result = service.delete_path(
+            args.path,
+            root=args.root,
+            graph_path=args.graph_path,
+            agent_export=not args.no_agent_export,
+        )
+        _emit(result, json_output=args.json)
+        return 0
+
+    parser.error(f"unknown command: {args.command}")
+    return 2
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="adaptive-kg-code")
+    subcommands = parser.add_subparsers(dest="command", required=True)
+
+    index = subcommands.add_parser("index", help="Incrementally index a repository")
+    _add_root(index)
+    _add_graph_path(index)
+    _add_json(index)
+    index.add_argument("--no-incremental", action="store_true")
+    index.add_argument("--no-agent-export", action="store_true")
+
+    query = subcommands.add_parser("query", help="Query the persistent repository KG")
+    _add_root(query)
+    _add_graph_path(query)
+    _add_json(query)
+    query.add_argument("query")
+    query.add_argument("--top-k", type=int, default=8)
+    query.add_argument("--hops", type=int, default=1)
+    query.add_argument("--no-ensure-indexed", action="store_true")
+
+    summary = subcommands.add_parser("summary", help="Print persistent KG summary")
+    _add_root(summary)
+    _add_graph_path(summary)
+    _add_json(summary)
+
+    status = subcommands.add_parser("status", help="Print graph/export/pending-update status")
+    _add_root(status)
+    _add_graph_path(status)
+    _add_json(status)
+
+    pending = subcommands.add_parser("pending-updates", help="Print queued agent graph update proposals")
+    _add_root(pending)
+    _add_graph_path(pending)
+    _add_json(pending)
+    pending.add_argument("--limit", type=int, default=50)
+
+    delete_path = subcommands.add_parser("delete-path", help="Remove a stale path from the KG")
+    _add_root(delete_path)
+    _add_graph_path(delete_path)
+    _add_json(delete_path)
+    delete_path.add_argument("path")
+    delete_path.add_argument("--no-agent-export", action="store_true")
+
+    mcp = subcommands.add_parser("mcp", help="Run the stdio MCP server")
+    _add_root(mcp)
+
+    http = subcommands.add_parser("serve", help="Run the optional local HTTP API")
+    http.add_argument("--host", default="127.0.0.1")
+    http.add_argument("--port", type=int, default=8765)
+
+    return parser
+
+
+def _add_root(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("root", nargs="?", default=".", type=Path, help="Repository root")
+
+
+def _add_graph_path(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--graph-path", type=Path, help="Optional explicit graph.pkl path")
+
+
+def _add_json(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+
+
+def _emit(payload: dict[str, Any], *, json_output: bool) -> None:
+    if json_output:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+    print(json.dumps(_compact_payload(payload), ensure_ascii=False, indent=2))
+
+
+def _compact_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    if "subgraph" not in payload:
+        return payload
+    compact = dict(payload)
+    subgraph = payload["subgraph"]
+    compact["subgraph"] = {
+        "node_count": subgraph.get("node_count", 0),
+        "edge_count": subgraph.get("edge_count", 0),
+    }
+    compact["hits"] = payload.get("hits", [])[:10]
+    return compact
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

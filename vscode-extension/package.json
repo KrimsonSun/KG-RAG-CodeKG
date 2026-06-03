@@ -1,0 +1,105 @@
+{
+  "name": "adaptive-kg-rag",
+  "displayName": "Adaptive KG-RAG Beta",
+  "description": "Index a workspace into a lightweight code knowledge graph and query symbols from VS Code.",
+  "version": "0.0.1",
+  "publisher": "adaptive-kg",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onCommand:adaptiveKg.indexWorkspace",
+    "onCommand:adaptiveKg.queryWorkspace",
+    "onCommand:adaptiveKg.enableCodexMcp",
+    "onCommand:adaptiveKg.showGraphStatus",
+    "onCommand:adaptiveKg.openGraphExplorer",
+    "onCommand:adaptiveKg.openAgentProtocol",
+    "onCommand:adaptiveKg.reviewPendingUpdates",
+    "onCommand:adaptiveKg.startApiServer",
+    "onCommand:adaptiveKg.evaluateLocalModel"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "adaptiveKg.indexWorkspace",
+        "title": "Adaptive KG: Index Workspace"
+      },
+      {
+        "command": "adaptiveKg.queryWorkspace",
+        "title": "Adaptive KG: Query Workspace Graph"
+      },
+      {
+        "command": "adaptiveKg.enableCodexMcp",
+        "title": "Adaptive KG: Enable Codex MCP For Workspace"
+      },
+      {
+        "command": "adaptiveKg.showGraphStatus",
+        "title": "Adaptive KG: Show Graph Status"
+      },
+      {
+        "command": "adaptiveKg.openGraphExplorer",
+        "title": "Adaptive KG: Open Graph Explorer"
+      },
+      {
+        "command": "adaptiveKg.openAgentProtocol",
+        "title": "Adaptive KG: Open Agent Protocol"
+      },
+      {
+        "command": "adaptiveKg.reviewPendingUpdates",
+        "title": "Adaptive KG: Review Pending Updates"
+      },
+      {
+        "command": "adaptiveKg.startApiServer",
+        "title": "Adaptive KG: Start Local API Server"
+      },
+      {
+        "command": "adaptiveKg.evaluateLocalModel",
+        "title": "Adaptive KG: Evaluate Local Model"
+      }
+    ],
+    "configuration": {
+      "title": "Adaptive KG-RAG",
+      "properties": {
+        "adaptiveKg.pythonPath": {
+          "type": "string",
+          "default": "python",
+          "description": "Python executable used to run the adaptive_kg CLI."
+        },
+        "adaptiveKg.topK": {
+          "type": "number",
+          "default": 5,
+          "description": "Number of graph hits returned for workspace queries."
+        },
+        "adaptiveKg.hops": {
+          "type": "number",
+          "default": 1,
+          "description": "Graph expansion hops for workspace queries."
+        },
+        "adaptiveKg.useApiServer": {
+          "type": "boolean",
+          "default": true,
+          "description": "Use the local Adaptive KG HTTP API when available, with CLI fallback."
+        },
+        "adaptiveKg.apiHost": {
+          "type": "string",
+          "default": "127.0.0.1",
+          "description": "Host for the local Adaptive KG HTTP API."
+        },
+        "adaptiveKg.apiPort": {
+          "type": "number",
+          "default": 8765,
+          "description": "Port for the local Adaptive KG HTTP API."
+        },
+        "adaptiveKg.localModel": {
+          "type": "string",
+          "default": "qwen3:8b",
+          "description": "Ollama-compatible local model used by the local-model evaluator."
+        }
+      }
+    }
+  }
+}

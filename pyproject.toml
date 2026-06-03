@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "adaptive-kg"
+version = "0.1.0"
+description = "Repo-local knowledge graph memory and MCP tooling for coding agents."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "TBD" }]
+dependencies = [
+    "numpy>=1.23",
+]
+
+[project.scripts]
+adaptive-kg-code = "adaptive_kg.coding.cli:main"
+adaptive-kg-mcp = "adaptive_kg.coding.mcp:main"
+
+[project.optional-dependencies]
+embed = [
+    # For path C: real text -> real embeddings on CPU.
+    # sentence-transformers brings torch as a transitive dep.
+    "sentence-transformers>=2.2",
+]
+dev = [
+    "pytest>=7.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v -s"

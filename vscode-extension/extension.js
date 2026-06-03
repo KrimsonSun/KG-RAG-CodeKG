@@ -1,0 +1,737 @@
+const vscode = require("vscode");
+const cp = require("child_process");
+const fs = require("fs");
+const http = require("http");
+const path = require("path");
+
+let output;
+let apiProcess = null;
+
+function activate(context) {
+  output = vscode.window.createOutputChannel("Adaptive KG-RAG");
+  context.subscriptions.push(output);
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand("adaptiveKg.indexWorkspace", indexWorkspace),
+    vscode.commands.registerCommand("adaptiveKg.queryWorkspace", queryWorkspace),
+    vscode.commands.registerCommand("adaptiveKg.enableCodexMcp", enableCodexMcp),
+    vscode.commands.registerCommand("adaptiveKg.showGraphStatus", showGraphStatus),
+    vscode.commands.registerCommand("adaptiveKg.openGraphExplorer", openGraphExplorer),
+    vscode.commands.registerCommand("adaptiveKg.openAgentProtocol", openAgentProtocol),
+    vscode.commands.registerCommand("adaptiveKg.reviewPendingUpdates", reviewPendingUpdates),
+    vscode.commands.registerCommand("adaptiveKg.startApiServer", startApiServer),
+    vscode.commands.registerCommand("adaptiveKg.evaluateLocalModel", evaluateLocalModel)
+  );
+}
+
+async function indexWorkspace() {
+  const workspace = pickWorkspace();
+  if (!workspace) return;
+  const result = await requestApi("/v1/index", {
+    root: workspace.fsPath,
+    incremental: true,
+    agent_export: true
+  }) || await runCodeCli(["index", workspace.fsPath, "--json"]);
+  if (!result) return;
+  const stats = result.stats;
+  output.appendLine(`Indexed ${result.root}`);
+  output.appendLine(`nodes=${stats.graph_nodes} edges=${stats.graph_edges}`);
+  output.appendLine(`graph=${result.graph_path}`);
+  if (result.agent_export) {
+    output.appendLine(`agent export=${path.join(workspace.fsPath, ".adaptive_kg")}`);
+  }
+  output.show(true);
+  vscode.window.showInformationMessage(
+    `Adaptive KG indexed ${stats.graph_nodes} nodes and ${stats.graph_edges} edges.`
+  );
+}
+
+async function queryWorkspace() {
+  const workspace = pickWorkspace();
+  if (!workspace) return;
+  const query = await vscode.window.showInputBox({
+    title: "Adaptive KG query",
+    prompt: "Ask where a symbol, behavior, or relationship lives in this workspace.",
+    placeHolder: "iter indexable files ignore dirs"
+  });
+  if (!query) return;
+
+  const config = vscode.workspace.getConfiguration("adaptiveKg");
+  const result = await requestApi("/v1/query", {
+    root: workspace.fsPath,
+    query,
+    top_k: config.get("topK", 5),
+    hops: config.get("hops", 1),
+    ensure_indexed: true
+  }) || await runCodeCli([
+    "query",
+    workspace.fsPath,
+    query,
+    "--json",
+    "--top-k",
+    String(config.get("topK", 5)),
+    "--hops",
+    String(config.get("hops", 1))
+  ]);
+  if (!result) return;
+
+  output.appendLine(`\nQuery: ${query}`);
+  for (const hit of result.hits || []) {
+    const loc = hit.line ? `${hit.path}:${hit.line}` : hit.path;
+    output.appendLine(`${hit.rank}. ${hit.type} ${hit.name} score=${hit.score.toFixed(3)} ${loc}`);
+  }
+  if (result.subgraph) {
+    const nodeCount = result.subgraph.node_count ?? result.subgraph.nodes;
+    const edgeCount = result.subgraph.edge_count ?? result.subgraph.edges;
+    output.appendLine(`Expanded subgraph: nodes=${nodeCount} edges=${edgeCount}`);
+  }
+  output.show(true);
+
+  const picked = await vscode.window.showQuickPick(
+    (result.hits || []).map((hit) => ({
+      label: `${hit.type} ${hit.name}`,
+      description: hit.score.toFixed(3),
+      detail: hit.line ? `${hit.path}:${hit.line}` : hit.path,
+      hit
+    })),
+    { title: "Adaptive KG graph hits", placeHolder: "Open a result" }
+  );
+  if (picked) {
+    await openHit(workspace.fsPath, picked.hit);
+  }
+}
+
+async function startApiServer() {
+  if (apiProcess) {
+    vscode.window.showInformationMessage("Adaptive KG API is already running.");
+    return;
+  }
+  const config = vscode.workspace.getConfiguration("adaptiveKg");
+  const pythonPath = config.get("pythonPath", "python");
+  const host = config.get("apiHost", "127.0.0.1");
+  const port = config.get("apiPort", 8765);
+  const repoRoot = path.resolve(__dirname, "..");
+  const env = {
+    ...process.env,
+    PYTHONPATH: path.join(repoRoot, "src")
+  };
+  apiProcess = cp.spawn(
+    pythonPath,
+    ["-m", "adaptive_kg.coding.cli", "serve", "--host", host, "--port", String(port)],
+    { cwd: repoRoot, env }
+  );
+  contextDisposeProcess(apiProcess);
+  apiProcess.stdout.on("data", (chunk) => output.append(chunk.toString()));
+  apiProcess.stderr.on("data", (chunk) => output.append(chunk.toString()));
+  apiProcess.on("exit", () => {
+    apiProcess = null;
+  });
+  output.appendLine(`Starting Adaptive KG API on http://${host}:${port}`);
+  output.show(true);
+}
+
+async function enableCodexMcp() {
+  const workspace = pickWorkspace();
+  if (!workspace) return;
+  const codexDir = path.join(workspace.fsPath, ".codex");
+  const configPath = path.join(codexDir, "config.toml");
+  const section = [
+    "[mcp_servers.adaptive_kg]",
+    'command = "adaptive-kg-mcp"',
+    'args = ["--root", "."]',
+    "startup_timeout_sec = 10",
+    "tool_timeout_sec = 60",
+    "enabled = true",
+    ""
+  ].join("\n");
+
+  try {
+    fs.mkdirSync(codexDir, { recursive: true });
+    const existing = fs.existsSync(configPath)
+      ? fs.readFileSync(configPath, "utf8")
+      : "";
+    const next = upsertTomlSection(existing, "mcp_servers.adaptive_kg", section);
+    fs.writeFileSync(configPath, next, "utf8");
+    output.appendLine(`Wrote Codex MCP config: ${configPath}`);
+    output.appendLine("Adaptive KG MCP uses the host agent session; no model API key is required.");
+    output.show(true);
+    vscode.window.showInformationMessage("Adaptive KG Codex MCP enabled. Restart Codex to load the tool.");
+  } catch (error) {
+    vscode.window.showErrorMessage(`Could not write Codex MCP config: ${error.message}`);
+  }
+}
+
+async function showGraphStatus() {
+  const workspace = pickWorkspace();
+  if (!workspace) return;
+  const result = await requestApi("/v1/status", {
+    root: workspace.fsPath
+  }) || await runCodeCli(["status", workspace.fsPath, "--json"]);
+  if (!result) return;
+  const summary = result.summary || {};
+  const nodeTypes = summary.node_types || {};
+  output.appendLine("\nAdaptive KG status");
+  output.appendLine(`root=${result.root}`);
+  output.appendLine(`graph_exists=${result.graph_exists} graph=${result.graph_path}`);
+  output.appendLine(`nodes=${summary.nodes ?? 0} edges=${summary.edges ?? 0}`);
+  output.appendLine(`pending_updates=${result.pending_updates ?? 0}`);
+  output.appendLine(`agent_export=${result.agent_export_exists ? "ready" : "missing"} ${result.agent_export_dir}`);
+  for (const [type, count] of Object.entries(nodeTypes).sort()) {
+    output.appendLine(`  ${type}: ${count}`);
+  }
+  output.show(true);
+  vscode.window.showInformationMessage(
+    `Adaptive KG: ${summary.nodes ?? 0} nodes, ${summary.edges ?? 0} edges, ${result.pending_updates ?? 0} pending updates.`
+  );
+}
+
+async function openGraphExplorer() {
+  const workspace = pickWorkspace();
+  if (!workspace) return;
+  const graphDir = path.join(workspace.fsPath, ".adaptive_kg");
+  const nodesPath = path.join(graphDir, "nodes.jsonl");
+  const edgesPath = path.join(graphDir, "edges.jsonl");
+  if (!fs.existsSync(nodesPath) || !fs.existsSync(edgesPath)) {
+    const choice = await vscode.window.showWarningMessage(
+      "Adaptive KG graph export does not exist yet. Index the workspace first?",
+      "Index Workspace"
+    );
+    if (choice === "Index Workspace") {
+      await indexWorkspace();
+    }
+  }
+  if (!fs.existsSync(nodesPath) || !fs.existsSync(edgesPath)) {
+    return;
+  }
+
+  const nodes = readJsonl(nodesPath);
+  const edges = readJsonl(edgesPath);
+  const panel = vscode.window.createWebviewPanel(
+    "adaptiveKgGraphExplorer",
+    "Adaptive KG Graph Explorer",
+    vscode.ViewColumn.Beside,
+    { enableScripts: true }
+  );
+  panel.webview.html = renderGraphExplorerHtml(nodes, edges);
+  panel.webview.onDidReceiveMessage(async (message) => {
+    if (message.command !== "openNode" || !message.node) return;
+    const node = message.node;
+    if (!node.path) return;
+    await openHit(workspace.fsPath, {
+      path: node.path,
+      line: node.start || node.line
+    });
+  });
+}
+
+async function openAgentProtocol() {
+  const workspace = pickWorkspace();
+  if (!workspace) return;
+  const protocolPath = path.join(workspace.fsPath, ".adaptive_kg", "AGENT_PROTOCOL.md");
+  if (!fs.existsSync(protocolPath)) {
+    const choice = await vscode.window.showWarningMessage(
+      "Adaptive KG agent protocol does not exist yet. Index the workspace first?",
+      "Index Workspace"
+    );
+    if (choice === "Index Workspace") {
+      await indexWorkspace();
+    }
+  }
+  if (fs.existsSync(protocolPath)) {
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(protocolPath));
+    await vscode.window.showTextDocument(doc);
+  }
+}
+
+async function reviewPendingUpdates() {
+  const workspace = pickWorkspace();
+  if (!workspace) return;
+  const result = await requestApi("/v1/pending_updates", {
+    root: workspace.fsPath,
+    limit: 100
+  }) || await runCodeCli(["pending-updates", workspace.fsPath, "--json", "--limit", "100"]);
+  if (!result) return;
+  if (!result.updates || result.updates.length === 0) {
+    vscode.window.showInformationMessage("Adaptive KG has no pending graph updates.");
+    return;
+  }
+  const picked = await vscode.window.showQuickPick(
+    result.updates.map((update, index) => ({
+      label: `${index + 1}. ${update.op || "update"}`,
+      description: update.path || update.evidence || update.type || "",
+      detail: JSON.stringify(update),
+      update
+    })),
+    { title: "Adaptive KG pending updates", placeHolder: "Select an update to copy details into the output" }
+  );
+  if (picked) {
+    output.appendLine("\nPending Adaptive KG update");
+    output.appendLine(JSON.stringify(picked.update, null, 2));
+    output.show(true);
+  }
+}
+
+async function evaluateLocalModel() {
+  const workspace = pickWorkspace();
+  if (!workspace) return;
+  const config = vscode.workspace.getConfiguration("adaptiveKg");
+  const model = await vscode.window.showInputBox({
+    title: "Adaptive KG local model",
+    prompt: "Ollama-compatible model name. Start small for smoke tests.",
+    value: config.get("localModel", "qwen3:8b")
+  });
+  if (!model) return;
+
+  const args = [
+    "-m",
+    "scripts.evaluate_local_llm",
+    workspace.fsPath,
+    "--model",
+    model
+  ];
+  await runPython(args, { parseJson: false });
+}
+
+function upsertTomlSection(existing, sectionName, replacement) {
+  const header = `[${sectionName}]`;
+  if (!existing.trim()) {
+    return replacement;
+  }
+  const lines = existing.split(/\r?\n/);
+  const start = lines.findIndex((line) => line.trim() === header);
+  if (start === -1) {
+    const suffix = existing.endsWith("\n") ? "" : "\n";
+    return `${existing}${suffix}\n${replacement}`;
+  }
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      end = i;
+      break;
+    }
+  }
+  const before = lines.slice(0, start).join("\n").trimEnd();
+  const after = lines.slice(end).join("\n").trimStart();
+  return [before, replacement.trimEnd(), after].filter(Boolean).join("\n\n") + "\n";
+}
+
+async function runCodeCli(extraArgs) {
+  return runPython(["-m", "adaptive_kg.coding.cli", ...extraArgs], { parseJson: true });
+}
+
+function runPython(args, options) {
+  const config = vscode.workspace.getConfiguration("adaptiveKg");
+  const pythonPath = config.get("pythonPath", "python");
+  const repoRoot = path.resolve(__dirname, "..");
+  const env = {
+    ...process.env,
+    PYTHONPATH: path.join(repoRoot, "src")
+  };
+
+  output.appendLine(`\n$ ${pythonPath} ${args.join(" ")}`);
+  output.show(true);
+
+  return new Promise((resolve) => {
+    cp.execFile(
+      pythonPath,
+      args,
+      {
+        cwd: repoRoot,
+        env,
+        maxBuffer: 20 * 1024 * 1024
+      },
+      (error, stdout, stderr) => {
+        if (stderr) output.append(stderr);
+        if (stdout && !options.parseJson) output.append(stdout);
+        if (error) {
+          vscode.window.showErrorMessage(`Adaptive KG command failed: ${error.message}`);
+          resolve(null);
+          return;
+        }
+        if (!options.parseJson) {
+          resolve(stdout);
+          return;
+        }
+        try {
+          resolve(JSON.parse(stdout));
+        } catch (parseError) {
+          output.appendLine(stdout);
+          vscode.window.showErrorMessage(`Adaptive KG returned invalid JSON: ${parseError.message}`);
+          resolve(null);
+        }
+      }
+    );
+  });
+}
+
+function requestApi(endpoint, payload) {
+  const config = vscode.workspace.getConfiguration("adaptiveKg");
+  if (!config.get("useApiServer", true)) {
+    return Promise.resolve(null);
+  }
+  const host = config.get("apiHost", "127.0.0.1");
+  const port = config.get("apiPort", 8765);
+  const body = JSON.stringify(payload);
+  const options = {
+    hostname: host,
+    port,
+    path: endpoint,
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Content-Length": Buffer.byteLength(body)
+    },
+    timeout: 1000
+  };
+  return new Promise((resolve) => {
+    const req = http.request(options, (res) => {
+      let data = "";
+      res.on("data", (chunk) => {
+        data += chunk;
+      });
+      res.on("end", () => {
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          resolve(null);
+          return;
+        }
+        try {
+          resolve(JSON.parse(data));
+        } catch {
+          resolve(null);
+        }
+      });
+    });
+    req.on("error", () => resolve(null));
+    req.on("timeout", () => {
+      req.destroy();
+      resolve(null);
+    });
+    req.write(body);
+    req.end();
+  });
+}
+
+function readJsonl(filePath) {
+  return fs.readFileSync(filePath, "utf8")
+    .split(/\r?\n/)
+    .filter((line) => line.trim())
+    .map((line) => JSON.parse(line));
+}
+
+function renderGraphExplorerHtml(nodes, edges) {
+  const safeNodes = JSON.stringify(nodes).replace(/</g, "\\u003c");
+  const safeEdges = JSON.stringify(edges).replace(/</g, "\\u003c");
+  const typeCounts = nodes.reduce((acc, node) => {
+    acc[node.type] = (acc[node.type] || 0) + 1;
+    return acc;
+  }, {});
+  const typeChips = Object.entries(typeCounts)
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([type, count]) => `<button class="chip" data-type="${escapeHtml(type)}">${escapeHtml(type)} ${count}</button>`)
+    .join("");
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Adaptive KG Graph Explorer</title>
+  <style>
+    :root {
+      --bg: #10130f;
+      --panel: #181d16;
+      --panel-2: #202719;
+      --text: #eef2dc;
+      --muted: #aeb79a;
+      --line: #37422d;
+      --accent: #c7f36b;
+      --accent-2: #72d6a1;
+      --warn: #ffd37a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--text);
+      background:
+        radial-gradient(circle at top left, rgba(199, 243, 107, 0.16), transparent 34rem),
+        linear-gradient(135deg, #0d110c, #151912 45%, #0e120f);
+      font-family: ui-sans-serif, "SF Pro Display", "Avenir Next", sans-serif;
+    }
+    header {
+      padding: 22px 24px 12px;
+      border-bottom: 1px solid rgba(199, 243, 107, 0.18);
+    }
+    h1 { margin: 0 0 6px; font-size: 24px; letter-spacing: -0.03em; }
+    .subtitle { color: var(--muted); font-size: 13px; }
+    .toolbar {
+      display: grid;
+      grid-template-columns: minmax(220px, 1fr) 160px 120px;
+      gap: 10px;
+      padding: 16px 24px;
+    }
+    input, select {
+      width: 100%;
+      color: var(--text);
+      background: rgba(24, 29, 22, 0.92);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 10px 12px;
+      outline: none;
+    }
+    input:focus, select:focus { border-color: var(--accent); }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 0 24px 14px;
+    }
+    .chip {
+      color: var(--text);
+      background: rgba(32, 39, 25, 0.88);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 6px 10px;
+      cursor: pointer;
+    }
+    .chip:hover, .chip.active { border-color: var(--accent); color: var(--accent); }
+    main {
+      display: grid;
+      grid-template-columns: minmax(280px, 1.25fr) minmax(260px, 0.75fr);
+      gap: 14px;
+      padding: 0 24px 24px;
+    }
+    section {
+      min-height: 360px;
+      background: rgba(24, 29, 22, 0.78);
+      border: 1px solid rgba(199, 243, 107, 0.14);
+      border-radius: 18px;
+      overflow: hidden;
+      box-shadow: 0 18px 60px rgba(0, 0, 0, 0.24);
+    }
+    .section-title {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 13px 15px;
+      background: rgba(32, 39, 25, 0.82);
+      border-bottom: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+    .list { max-height: calc(100vh - 240px); overflow: auto; }
+    .node {
+      padding: 13px 15px;
+      border-bottom: 1px solid rgba(55, 66, 45, 0.55);
+      cursor: pointer;
+    }
+    .node:hover { background: rgba(199, 243, 107, 0.06); }
+    .node.selected { background: rgba(114, 214, 161, 0.12); }
+    .node-title { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+    .badge {
+      display: inline-flex;
+      border: 1px solid rgba(199, 243, 107, 0.4);
+      border-radius: 999px;
+      color: var(--accent);
+      font-size: 11px;
+      padding: 2px 7px;
+      white-space: nowrap;
+    }
+    .path { color: var(--muted); font-size: 12px; margin-top: 5px; overflow-wrap: anywhere; }
+    .desc { color: #d7ddc8; font-size: 12px; line-height: 1.45; margin-top: 8px; white-space: pre-wrap; }
+    .edge {
+      padding: 12px 14px;
+      border-bottom: 1px solid rgba(55, 66, 45, 0.55);
+      font-size: 12px;
+    }
+    .edge-type { color: var(--warn); font-weight: 700; }
+    .empty { padding: 24px; color: var(--muted); }
+    @media (max-width: 820px) {
+      .toolbar, main { grid-template-columns: 1fr; }
+      .list { max-height: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Adaptive KG Graph Explorer</h1>
+    <div class="subtitle"><span id="summary"></span></div>
+  </header>
+  <div class="toolbar">
+    <input id="search" placeholder="Search symbol, file, path, type..." autofocus>
+    <select id="typeFilter"><option value="">All node types</option></select>
+    <select id="edgeFilter"><option value="">All edges</option></select>
+  </div>
+  <div class="chips">${typeChips}</div>
+  <main>
+    <section>
+      <div class="section-title"><span>Nodes</span><span id="nodeCount"></span></div>
+      <div class="list" id="nodes"></div>
+    </section>
+    <section>
+      <div class="section-title"><span>Related Edges</span><span id="edgeCount"></span></div>
+      <div class="list" id="edges"></div>
+    </section>
+  </main>
+  <script>
+    const vscode = acquireVsCodeApi();
+    const nodes = ${safeNodes};
+    const edges = ${safeEdges};
+    let selected = null;
+    let activeType = "";
+    const byExternal = new Map(nodes.map(node => [node.external_id, node]));
+    const typeFilter = document.getElementById("typeFilter");
+    const edgeFilter = document.getElementById("edgeFilter");
+    const search = document.getElementById("search");
+    const nodeList = document.getElementById("nodes");
+    const edgeList = document.getElementById("edges");
+
+    document.getElementById("summary").textContent = nodes.length + " nodes, " + edges.length + " edges";
+    for (const type of [...new Set(nodes.map(node => node.type))].sort()) {
+      typeFilter.append(new Option(type, type));
+    }
+    for (const type of [...new Set(edges.map(edge => edge.type))].sort()) {
+      edgeFilter.append(new Option(type, type));
+    }
+    for (const chip of document.querySelectorAll(".chip")) {
+      chip.addEventListener("click", () => {
+        activeType = activeType === chip.dataset.type ? "" : chip.dataset.type;
+        typeFilter.value = activeType;
+        for (const item of document.querySelectorAll(".chip")) {
+          item.classList.toggle("active", item.dataset.type === activeType);
+        }
+        render();
+      });
+    }
+    search.addEventListener("input", render);
+    typeFilter.addEventListener("change", () => {
+      activeType = typeFilter.value;
+      for (const item of document.querySelectorAll(".chip")) {
+        item.classList.toggle("active", item.dataset.type === activeType);
+      }
+      render();
+    });
+    edgeFilter.addEventListener("change", render);
+
+    function render() {
+      const query = search.value.trim().toLowerCase();
+      const type = typeFilter.value;
+      const visible = nodes.filter(node => {
+        if (type && node.type !== type) return false;
+        if (!query) return true;
+        return [node.name, node.path, node.type, node.external_id, node.description]
+          .filter(Boolean)
+          .some(value => String(value).toLowerCase().includes(query));
+      }).slice(0, 250);
+      document.getElementById("nodeCount").textContent = visible.length + " shown";
+      nodeList.innerHTML = visible.map(nodeTemplate).join("") || '<div class="empty">No matching nodes.</div>';
+      for (const el of nodeList.querySelectorAll(".node")) {
+        el.addEventListener("click", () => {
+          selected = nodes.find(node => node.id === el.dataset.id);
+          vscode.postMessage({ command: "openNode", node: selected });
+          renderEdges();
+          for (const item of nodeList.querySelectorAll(".node")) {
+            item.classList.toggle("selected", item.dataset.id === el.dataset.id);
+          }
+        });
+      }
+      if (!selected && visible.length) selected = visible[0];
+      renderEdges();
+    }
+
+    function renderEdges() {
+      const edgeType = edgeFilter.value;
+      const related = selected
+        ? edges.filter(edge => {
+            const touches = edge.src_external_id === selected.external_id || edge.dst_external_id === selected.external_id;
+            return touches && (!edgeType || edge.type === edgeType);
+          }).slice(0, 150)
+        : [];
+      document.getElementById("edgeCount").textContent = related.length + " shown";
+      edgeList.innerHTML = related.map(edgeTemplate).join("") || '<div class="empty">Select a node to inspect related edges.</div>';
+    }
+
+    function nodeTemplate(node) {
+      const loc = node.path ? node.path + (node.start ? ":" + node.start : "") : "";
+      const desc = (node.description || "").slice(0, 360);
+      return '<div class="node" data-id="' + esc(node.id) + '">' +
+        '<div class="node-title"><span class="badge">' + esc(node.type) + '</span><span>' + esc(node.name) + '</span></div>' +
+        '<div class="path">' + esc(loc || node.external_id || "") + '</div>' +
+        '<div class="desc">' + esc(desc) + '</div>' +
+      '</div>';
+    }
+
+    function edgeTemplate(edge) {
+      const src = byExternal.get(edge.src_external_id);
+      const dst = byExternal.get(edge.dst_external_id);
+      return '<div class="edge">' +
+        '<div><span class="edge-type">' + esc(edge.type) + '</span></div>' +
+        '<div>' + esc(edge.src_name || edge.src_external_id || "") + ' → ' + esc(edge.dst_name || edge.dst_external_id || "") + '</div>' +
+        '<div class="path">' + esc((src && src.path) || "") + ' ' + esc((dst && dst.path) || "") + '</div>' +
+      '</div>';
+    }
+
+    function esc(value) {
+      return String(value ?? "").replace(/[&<>"']/g, char => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+      }[char]));
+    }
+
+    render();
+  </script>
+</body>
+</html>`;
+}
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  }[char]));
+}
+
+function contextDisposeProcess(proc) {
+  if (!proc) return;
+  proc.once("exit", () => {});
+}
+
+function pickWorkspace() {
+  const folders = vscode.workspace.workspaceFolders;
+  if (!folders || folders.length === 0) {
+    vscode.window.showWarningMessage("Open a workspace folder before using Adaptive KG.");
+    return null;
+  }
+  return folders[0].uri;
+}
+
+async function openHit(workspaceRoot, hit) {
+  if (!hit.path) return;
+  const uri = vscode.Uri.file(path.join(workspaceRoot, hit.path));
+  const doc = await vscode.workspace.openTextDocument(uri);
+  const editor = await vscode.window.showTextDocument(doc);
+  if (hit.line) {
+    const pos = new vscode.Position(Math.max(0, hit.line - 1), 0);
+    editor.selection = new vscode.Selection(pos, pos);
+    editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
+  }
+}
+
+function deactivate() {
+  if (apiProcess) {
+    apiProcess.kill();
+    apiProcess = null;
+  }
+}
+
+module.exports = {
+  activate,
+  deactivate
+};

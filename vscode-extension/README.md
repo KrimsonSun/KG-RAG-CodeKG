@@ -1,0 +1,69 @@
+# Adaptive KG-RAG Beta VS Code Extension
+
+This is a minimal beta wrapper around the installable Adaptive KG coding tool.
+It does not crawl with an LLM. It calls the deterministic indexer, then shows
+graph hits inside VS Code. It can either call the local Adaptive KG HTTP API or
+fall back to the package CLI.
+
+## Commands
+
+- `Adaptive KG: Index Workspace`
+- `Adaptive KG: Query Workspace Graph`
+- `Adaptive KG: Enable Codex MCP For Workspace`
+- `Adaptive KG: Show Graph Status`
+- `Adaptive KG: Open Graph Explorer`
+- `Adaptive KG: Open Agent Protocol`
+- `Adaptive KG: Review Pending Updates`
+- `Adaptive KG: Start Local API Server`
+- `Adaptive KG: Evaluate Local Model`
+
+The Codex MCP command writes or updates `.codex/config.toml` for the current
+workspace. MCP mode does not require model API keys from the user; Adaptive KG
+only exposes repo-memory tools and the host agent keeps using its own session.
+
+The graph explorer reads `.adaptive_kg/nodes.jsonl` and `edges.jsonl`, then lets
+you search symbols/files, filter node and edge types, inspect related edges, and
+open source locations from graph nodes.
+
+## Try it in Extension Development Host
+
+1. Open `vscode-extension/` in VS Code.
+2. Press `F5` and choose `Extension Development Host`.
+3. In the new VS Code window, open the repository you want to index.
+4. Optionally run `Adaptive KG: Start Local API Server`.
+5. Run `Adaptive KG: Query Workspace Graph` from the Command Palette.
+
+For source-tree development, the extension assumes the Python package is next
+to this extension folder:
+
+```text
+KG-RAG-Research/
+  src/
+  vscode-extension/
+```
+
+Set `adaptiveKg.pythonPath` if your Python executable is not `python`.
+The fallback CLI path runs:
+
+```bash
+python -m adaptive_kg.coding.cli index .
+python -m adaptive_kg.coding.cli query . "..."
+```
+
+In a future packaged extension, these should become the installed
+`adaptive-kg-code` command.
+
+The API server listens on `adaptiveKg.apiHost` / `adaptiveKg.apiPort`
+(`127.0.0.1:8765` by default). Index and query commands try the API first when
+`adaptiveKg.useApiServer` is true, then fall back to direct CLI execution.
+
+## Notes
+
+- API indexing writes `.adaptive_kg/graph.pkl` into the target workspace.
+- Indexing also writes `.adaptive_kg/` into the target workspace. That folder
+  contains `nodes.jsonl`, `edges.jsonl`, `MANIFEST.md`, `AGENT_PROTOCOL.md`,
+  and append-only `pending_updates.jsonl` for third-party coding agents.
+- The local model evaluator expects Ollama-compatible HTTP at
+  `http://localhost:11434`.
+- Keep local models in answer/eval mode until they pass the quality gates in
+  `docs/LOCAL_MODEL_NOTES.md`.

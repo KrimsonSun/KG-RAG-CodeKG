@@ -1,0 +1,7 @@
+[mcp_servers.adaptive_kg]
+command = "python"
+args = ["-m", "adaptive_kg.coding.mcp", "--root", "."]
+env = { PYTHONPATH = "src" }
+startup_timeout_sec = 10
+tool_timeout_sec = 60
+enabled = true
