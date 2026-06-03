@@ -43,6 +43,7 @@ def main() -> int:
     parser.add_argument("--hops", type=int, default=1)
     parser.add_argument("--json", action="store_true", help="Emit JSON only")
     parser.add_argument("--out", type=Path, help="Optional path to write the JSON benchmark payload")
+    parser.add_argument("--skip-baselines", action="store_true", help="Only benchmark Adaptive KG; skip keyword and flat-vector baselines")
     args = parser.parse_args()
 
     missing_roots = [root for root in args.roots if not root.exists() or not root.is_dir()]
@@ -51,7 +52,13 @@ def main() -> int:
 
     queries = args.queries or DEFAULT_QUERIES
     results = [
-        benchmark_repo(root.resolve(), queries=queries, top_k=args.top_k, hops=args.hops)
+        benchmark_repo(
+            root.resolve(),
+            queries=queries,
+            top_k=args.top_k,
+            hops=args.hops,
+            include_baselines=not args.skip_baselines,
+        )
         for root in args.roots
     ]
     payload = {"repos": results}
@@ -67,7 +74,7 @@ def main() -> int:
     return 0
 
 
-def benchmark_repo(root: Path, *, queries: list[str], top_k: int, hops: int) -> dict:
+def benchmark_repo(root: Path, *, queries: list[str], top_k: int, hops: int, include_baselines: bool = True) -> dict:
     service = KGService()
     with tempfile.TemporaryDirectory(prefix="adaptive-kg-bench-") as tmpdir:
         graph_path = Path(tmpdir) / "graph.pkl"
@@ -97,22 +104,25 @@ def benchmark_repo(root: Path, *, queries: list[str], top_k: int, hops: int) -> 
             kg_timings.append(elapsed)
             kg_hits.append(_hit_summary(result["hits"]))
 
-        keyword_build, keyword = _timed(lambda: KeywordChunkRetriever.from_root(root))
+        keyword_build = None
         keyword_timings = []
         keyword_hits = []
-        for query in queries:
-            elapsed, hits = _timed(lambda q=query: keyword.search(q, top_k=top_k))
-            keyword_timings.append(elapsed)
-            keyword_hits.append([hit.chunk.id for hit in hits])
-
-        encoder = HashingTextEncoder(dim=512)
-        flat_build, flat = _timed(lambda: FlatVectorChunkRetriever.from_root(root, encoder=encoder))
+        flat_build = None
         flat_timings = []
         flat_hits = []
-        for query in queries:
-            elapsed, hits = _timed(lambda q=query: flat.search(q, top_k=top_k))
-            flat_timings.append(elapsed)
-            flat_hits.append([hit.chunk.id for hit in hits])
+        if include_baselines:
+            keyword_build, keyword = _timed(lambda: KeywordChunkRetriever.from_root(root))
+            for query in queries:
+                elapsed, hits = _timed(lambda q=query: keyword.search(q, top_k=top_k))
+                keyword_timings.append(elapsed)
+                keyword_hits.append([hit.chunk.id for hit in hits])
+
+            encoder = HashingTextEncoder(dim=512)
+            flat_build, flat = _timed(lambda: FlatVectorChunkRetriever.from_root(root, encoder=encoder))
+            for query in queries:
+                elapsed, hits = _timed(lambda q=query: flat.search(q, top_k=top_k))
+                flat_timings.append(elapsed)
+                flat_hits.append([hit.chunk.id for hit in hits])
 
     return {
         "root": str(root),
@@ -124,9 +134,9 @@ def benchmark_repo(root: Path, *, queries: list[str], top_k: int, hops: int) -> 
         "queries": queries,
         "kg_query_s": _timing_summary(kg_timings),
         "keyword_build_s": keyword_build,
-        "keyword_query_s": _timing_summary(keyword_timings),
+        "keyword_query_s": _timing_summary(keyword_timings) if include_baselines else None,
         "flat_build_s": flat_build,
-        "flat_query_s": _timing_summary(flat_timings),
+        "flat_query_s": _timing_summary(flat_timings) if include_baselines else None,
         "sample_hits": {
             "kg": kg_hits[:3],
             "keyword": keyword_hits[:3],
@@ -175,14 +185,19 @@ def _print_report(results: list[dict]) -> None:
         print(
             "  query mean: "
             f"kg={result['kg_query_s']['mean']:.4f}s "
-            f"keyword={result['keyword_query_s']['mean']:.4f}s "
-            f"flat={result['flat_query_s']['mean']:.4f}s"
+            + (
+                f"keyword={result['keyword_query_s']['mean']:.4f}s "
+                f"flat={result['flat_query_s']['mean']:.4f}s"
+                if result["keyword_query_s"] is not None and result["flat_query_s"] is not None
+                else "baselines=skipped"
+            )
         )
-        print(
-            "  baseline build: "
-            f"keyword={result['keyword_build_s']:.3f}s "
-            f"flat={result['flat_build_s']:.3f}s"
-        )
+        if result["keyword_build_s"] is not None and result["flat_build_s"] is not None:
+            print(
+                "  baseline build: "
+                f"keyword={result['keyword_build_s']:.3f}s "
+                f"flat={result['flat_build_s']:.3f}s"
+            )
         print("  sample KG hits:")
         for query, hits in zip(result["queries"][:3], result["sample_hits"]["kg"]):
             print(f"    {query!r}: {hits[:3]}")

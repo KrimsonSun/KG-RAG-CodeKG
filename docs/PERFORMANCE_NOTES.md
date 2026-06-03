@@ -2,7 +2,7 @@
 
 This snapshot tracks local, offline performance for the VS Code repo-memory plugin path. It is meant to guide release-readiness decisions rather than replace a full benchmark suite.
 
-For competitor-grade workload results, see [COMPETITIVE_BENCHMARK.md](COMPETITIVE_BENCHMARK.md).
+For competitor-grade workload results, see [COMPETITIVE_BENCHMARK.md](COMPETITIVE_BENCHMARK.md). For large open-source project results, see [LARGE_PROJECT_BENCHMARK.md](LARGE_PROJECT_BENCHMARK.md).
 
 ## Current Benchmark
 

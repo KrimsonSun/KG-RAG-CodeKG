@@ -2,6 +2,8 @@
 
 This is a development benchmark, not a public marketing claim. The goal is to answer: if this repo-memory plugin is pointed at real AI coding extension codebases, does indexing stay interactive, and what does the graph path buy over simpler retrieval baselines?
 
+For larger open-source repository stress tests, see [LARGE_PROJECT_BENCHMARK.md](LARGE_PROJECT_BENCHMARK.md).
+
 ## What Was Measured
 
 The benchmark compares three local retrieval/indexing shapes:
