@@ -26,11 +26,22 @@ PYTHONPATH=src python -m scripts.benchmark_repo_memory \
   --out cache/competitive_benchmark.json
 ```
 
-## Results
+## Our Result
+
+Our plugin on its own repository:
+
+| Repo | Files Indexed | Graph Size | Cold KG Index | Warm Incremental | KG Query Mean | Keyword Query Mean | Flat Query Mean |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `KG-RAG-CodeKG` | 44 | 459 nodes / 1646 edges | 0.14s | 0.009s | 0.027s | 0.012s | 0.0004s |
+
+This means the extension's own repo-memory graph is effectively instant for local development: cold indexing is well under one second, warm incremental is about 9ms, and KG query is about 27ms.
+
+## Competitor-Grade Workloads
+
+All rows below are still measured with Adaptive KG. Continue and Cline are used as realistic AI-coding-extension codebases, not as measured runtime retrieval engines.
 
 | Workload | Files Indexed | Graph Size | Cold KG Index | Warm Incremental | KG Query Mean | Keyword Query Mean | Flat Query Mean |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `KG-RAG-CodeKG` | 44 | 459 nodes / 1646 edges | 0.14s | 0.009s | 0.027s | 0.012s | 0.0004s |
 | `microsoft/vscode-extension-samples` | 962 | 1543 nodes / 2286 edges | 0.28s | 0.051s | 0.077s | 0.045s | 0.0017s |
 | `ContinueDotDev/continue` | 2276 | 8174 nodes / 13747 edges | 1.89s | 0.188s | 0.360s | 0.600s | 0.025s |
 | `cline/cline` | 2915 | 12871 nodes / 24749 edges | 2.73s | 0.301s | 0.579s | 0.775s | 0.033s |
