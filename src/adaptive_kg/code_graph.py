@@ -45,6 +45,7 @@ DEFAULT_IGNORE_DIRS = {
     "build",
     "node_modules",
 }
+FILE_DESCRIPTION_PREVIEW_CHARS = 4_000
 
 
 @dataclass
@@ -311,6 +312,8 @@ def _edge_source_path(external_id: str) -> str | None:
 
 def _file_description(rel: str, text: str) -> str:
     preview = "\n".join(line.rstrip() for line in text.splitlines()[:40])
+    if len(preview) > FILE_DESCRIPTION_PREVIEW_CHARS:
+        preview = preview[:FILE_DESCRIPTION_PREVIEW_CHARS].rstrip() + "\n...[truncated]"
     return f"File {rel}\n\n{preview}"
 
 

@@ -43,6 +43,8 @@ def main() -> int:
     parser.add_argument("--query", action="append", dest="queries", help="Query to benchmark. Can be repeated.")
     parser.add_argument("--top-k", type=int, default=5)
     parser.add_argument("--hops", type=int, default=1)
+    parser.add_argument("--max-subgraph-nodes", type=int, default=80)
+    parser.add_argument("--max-subgraph-edges", type=int, default=160)
     parser.add_argument("--json", action="store_true", help="Emit JSON only")
     parser.add_argument("--out", type=Path, help="Optional path to write the JSON benchmark payload")
     parser.add_argument("--skip-baselines", action="store_true", help="Only benchmark Adaptive KG; skip keyword and flat-vector baselines")
@@ -59,6 +61,8 @@ def main() -> int:
             queries=queries,
             top_k=args.top_k,
             hops=args.hops,
+            max_subgraph_nodes=args.max_subgraph_nodes,
+            max_subgraph_edges=args.max_subgraph_edges,
             include_baselines=not args.skip_baselines,
         )
         for root in args.roots
@@ -76,7 +80,16 @@ def main() -> int:
     return 0
 
 
-def benchmark_repo(root: Path, *, queries: list[str], top_k: int, hops: int, include_baselines: bool = True) -> dict:
+def benchmark_repo(
+    root: Path,
+    *,
+    queries: list[str],
+    top_k: int,
+    hops: int,
+    max_subgraph_nodes: int = 80,
+    max_subgraph_edges: int = 160,
+    include_baselines: bool = True,
+) -> dict:
     service = KGService()
     with tempfile.TemporaryDirectory(prefix="adaptive-kg-bench-") as tmpdir:
         graph_path = Path(tmpdir) / "graph.pkl"
@@ -103,6 +116,8 @@ def benchmark_repo(root: Path, *, queries: list[str], top_k: int, hops: int, inc
                 top_k=top_k,
                 hops=hops,
                 ensure_indexed=False,
+                max_subgraph_nodes=max_subgraph_nodes,
+                max_subgraph_edges=max_subgraph_edges,
             ))
             kg_timings.append(elapsed)
             kg_hits.append(_hit_summary(result["hits"]))

@@ -14,6 +14,10 @@ from typing import Any
 from .graph import InMemoryKG, KGEdge, KGNode
 
 
+EXPORT_DESCRIPTION_CHARS = 2_000
+EXPORT_METADATA_CHARS = 800
+
+
 def export_agent_graph(graph: InMemoryKG, root: str | Path, out_dir: str | Path) -> dict[str, Any]:
     """Export graph state as JSONL plus Markdown instructions for agents."""
 
@@ -64,7 +68,7 @@ def _node_record(node: KGNode) -> dict[str, Any]:
         "path": node.metadata.get("path"),
         "start": node.metadata.get("start"),
         "end": node.metadata.get("end"),
-        "description": node.description,
+        "description": _trim_text(node.description, EXPORT_DESCRIPTION_CHARS),
         "importance_score": node.importance_score,
         "memory": {
             "n_obs": node.memory.n_obs,
@@ -90,7 +94,7 @@ def _edge_record(graph: InMemoryKG, edge: KGEdge) -> dict[str, Any]:
         "confidence": edge.confidence,
         "valid_from": edge.valid_from,
         "valid_to": edge.valid_to,
-        "description": edge.description,
+        "description": _trim_text(edge.description, EXPORT_DESCRIPTION_CHARS),
         "metadata": _public_metadata(edge.metadata),
     }
 
@@ -98,7 +102,33 @@ def _edge_record(graph: InMemoryKG, edge: KGEdge) -> dict[str, Any]:
 def _public_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
     """Hide internal cache/index fields from agent-readable exports."""
 
-    return {key: value for key, value in metadata.items() if not str(key).startswith("_")}
+    return {
+        key: _trim_metadata_value(value)
+        for key, value in metadata.items()
+        if not str(key).startswith("_")
+    }
+
+
+def _trim_metadata_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return _trim_text(value, EXPORT_METADATA_CHARS)
+    if isinstance(value, list):
+        return [_trim_metadata_value(item) for item in value[:50]]
+    if isinstance(value, tuple):
+        return [_trim_metadata_value(item) for item in value[:50]]
+    if isinstance(value, dict):
+        return {
+            str(key): _trim_metadata_value(item)
+            for key, item in list(value.items())[:50]
+            if not str(key).startswith("_")
+        }
+    return value
+
+
+def _trim_text(text: str, max_chars: int) -> str:
+    if max_chars <= 0 or len(text) <= max_chars:
+        return text
+    return text[:max_chars].rstrip() + "\n...[truncated]"
 
 
 def _write_jsonl(path: Path, records: list[dict[str, Any]]) -> None:

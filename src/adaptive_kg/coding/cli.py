@@ -43,6 +43,8 @@ def main(argv: list[str] | None = None) -> int:
             top_k=args.top_k,
             hops=args.hops,
             ensure_indexed=not args.no_ensure_indexed,
+            max_subgraph_nodes=args.max_subgraph_nodes,
+            max_subgraph_edges=args.max_subgraph_edges,
         )
         _emit(result, json_output=args.json)
         return 0
@@ -94,6 +96,8 @@ def _build_parser() -> argparse.ArgumentParser:
     query.add_argument("query")
     query.add_argument("--top-k", type=int, default=8)
     query.add_argument("--hops", type=int, default=1)
+    query.add_argument("--max-subgraph-nodes", type=int, default=80)
+    query.add_argument("--max-subgraph-edges", type=int, default=160)
     query.add_argument("--no-ensure-indexed", action="store_true")
 
     summary = subcommands.add_parser("summary", help="Print persistent KG summary")
@@ -156,6 +160,10 @@ def _compact_payload(payload: dict[str, Any]) -> dict[str, Any]:
     compact["subgraph"] = {
         "node_count": subgraph.get("node_count", 0),
         "edge_count": subgraph.get("edge_count", 0),
+        "expanded_node_count": subgraph.get("expanded_node_count", 0),
+        "expanded_edge_count": subgraph.get("expanded_edge_count", 0),
+        "truncated": subgraph.get("truncated", False),
+        "limits": subgraph.get("limits", {}),
     }
     compact["hits"] = payload.get("hits", [])[:10]
     return compact

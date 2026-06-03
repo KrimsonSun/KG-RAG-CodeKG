@@ -92,6 +92,8 @@ class AdaptiveKGMCPServer:
             hops=int(args.get("hops", 1)),
             node_types=set(args["node_types"]) if args.get("node_types") else None,
             ensure_indexed=bool(args.get("ensure_indexed", True)),
+            max_subgraph_nodes=int(args.get("max_subgraph_nodes", 80)),
+            max_subgraph_edges=int(args.get("max_subgraph_edges", 160)),
         )
 
     def _tool_delete_path(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -218,6 +220,16 @@ def _tool_schemas() -> list[dict[str, Any]]:
                     "graph_path": graph_path_prop,
                     "top_k": {"type": "integer", "default": 8},
                     "hops": {"type": "integer", "default": 1},
+                    "max_subgraph_nodes": {
+                        "type": "integer",
+                        "default": 80,
+                        "description": "Maximum graph nodes returned in the response payload.",
+                    },
+                    "max_subgraph_edges": {
+                        "type": "integer",
+                        "default": 160,
+                        "description": "Maximum graph edges returned in the response payload.",
+                    },
                     "node_types": {"type": "array", "items": {"type": "string"}},
                     "ensure_indexed": {"type": "boolean", "default": True},
                 },

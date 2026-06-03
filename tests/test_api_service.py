@@ -29,6 +29,20 @@ def useful_search(query):
 
     result = service.query("where is useful search", root=tmp_path)
     assert any(hit["name"] == "useful_search" for hit in result["hits"])
+    limited = service.query(
+        "where is useful search",
+        root=tmp_path,
+        max_subgraph_nodes=1,
+        max_subgraph_edges=0,
+    )
+    assert limited["subgraph"]["node_count"] <= 1
+    assert limited["subgraph"]["edge_count"] == 0
+    assert limited["subgraph"]["expanded_node_count"] >= limited["subgraph"]["node_count"]
+    assert limited["subgraph"]["truncated"] is True
+    assert limited["subgraph"]["limits"] == {
+        "max_subgraph_nodes": 1,
+        "max_subgraph_edges": 0,
+    }
 
     deleted = service.delete_path("app.py", root=tmp_path)
     assert deleted["removed_nodes"] >= 1
@@ -87,6 +101,24 @@ class JobWorker:
     finally:
         server.shutdown()
         thread.join(timeout=2)
+
+
+def test_query_payload_truncates_long_file_descriptions(tmp_path: Path) -> None:
+    long_json = '{"configuration": "' + ("x" * 20_000) + '"}\n'
+    (tmp_path / "schema.json").write_text(long_json, encoding="utf-8")
+    service = KGService()
+    service.index_workspace(tmp_path)
+
+    result = service.query("configuration schema", root=tmp_path)
+
+    schema_payloads = [
+        payload
+        for payload in result["hits"] + result["subgraph"]["nodes"]
+        if payload["path"] == "schema.json"
+    ]
+    assert schema_payloads
+    assert all(len(payload["description"]) < 2_000 for payload in schema_payloads)
+    assert any("...[truncated]" in payload["description"] for payload in schema_payloads)
 
 
 def _post_json(url: str, payload: dict) -> dict:

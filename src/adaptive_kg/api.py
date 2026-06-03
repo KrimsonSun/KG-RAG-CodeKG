@@ -23,6 +23,10 @@ from .retriever import GraphRetriever, RetrievalHit
 
 DEFAULT_GRAPH_DIR = ".adaptive_kg"
 DEFAULT_GRAPH_NAME = "graph.pkl"
+DEFAULT_MAX_SUBGRAPH_NODES = 80
+DEFAULT_MAX_SUBGRAPH_EDGES = 160
+DEFAULT_PAYLOAD_DESCRIPTION_CHARS = 1_600
+DEFAULT_PAYLOAD_METADATA_CHARS = 600
 
 
 class KGService:
@@ -72,6 +76,8 @@ class KGService:
         hops: int = 1,
         node_types: set[str] | None = None,
         ensure_indexed: bool = True,
+        max_subgraph_nodes: int = DEFAULT_MAX_SUBGRAPH_NODES,
+        max_subgraph_edges: int = DEFAULT_MAX_SUBGRAPH_EDGES,
     ) -> dict[str, Any]:
         if not query.strip():
             raise ValueError("query is required")
@@ -84,19 +90,33 @@ class KGService:
         hits = retriever.search(query, top_k=top_k, node_types=node_types)
         seed_ids = [hit.node.id for hit in hits]
         expanded = graph.neighbors(seed_ids, hops=hops)
-        subgraph = graph.induced_subgraph(
+        retained = _select_subgraph_node_ids(
+            graph,
+            seed_ids,
             expanded,
+            max_nodes=max_subgraph_nodes,
+        )
+        subgraph = graph.induced_subgraph(
+            retained,
             seed_scores={hit.node.id: hit.score for hit in hits},
         )
+        subgraph_edges = _limit_edges(subgraph.edges, max_edges=max_subgraph_edges)
         return {
             "query": query,
             "graph_path": str(graph_file),
             "hits": [_hit_payload(rank, hit) for rank, hit in enumerate(hits, start=1)],
             "subgraph": {
                 "nodes": [_node_payload(node) for node in subgraph.nodes],
-                "edges": [_edge_payload(graph, edge) for edge in subgraph.edges],
+                "edges": [_edge_payload(graph, edge) for edge in subgraph_edges],
                 "node_count": len(subgraph.nodes),
-                "edge_count": len(subgraph.edges),
+                "edge_count": len(subgraph_edges),
+                "expanded_node_count": len(expanded),
+                "expanded_edge_count": len(subgraph.edges),
+                "truncated": len(subgraph.nodes) < len(expanded) or len(subgraph_edges) < len(subgraph.edges),
+                "limits": {
+                    "max_subgraph_nodes": max_subgraph_nodes,
+                    "max_subgraph_edges": max_subgraph_edges,
+                },
             },
         }
 
@@ -255,6 +275,8 @@ def make_handler(service: KGService) -> type[BaseHTTPRequestHandler]:
                         hops=int(payload.get("hops", 1)),
                         node_types=set(payload["node_types"]) if payload.get("node_types") else None,
                         ensure_indexed=bool(payload.get("ensure_indexed", True)),
+                        max_subgraph_nodes=int(payload.get("max_subgraph_nodes", DEFAULT_MAX_SUBGRAPH_NODES)),
+                        max_subgraph_edges=int(payload.get("max_subgraph_edges", DEFAULT_MAX_SUBGRAPH_EDGES)),
                     )
                 elif parsed.path == "/v1/delete_path":
                     result = service.delete_path(
@@ -335,6 +357,63 @@ def _stats_payload(stats: IndexStats) -> dict[str, int]:
     }
 
 
+def _select_subgraph_node_ids(
+    graph: InMemoryKG,
+    seed_ids: list[str],
+    expanded: set[str],
+    *,
+    max_nodes: int,
+) -> list[str]:
+    if max_nodes <= 0:
+        return []
+    retained: list[str] = []
+    retained_set: set[str] = set()
+
+    def add(node_id: str) -> bool:
+        if node_id in retained_set or node_id not in expanded or node_id not in graph.nodes:
+            return len(retained) >= max_nodes
+        retained.append(node_id)
+        retained_set.add(node_id)
+        return len(retained) >= max_nodes
+
+    for node_id in seed_ids:
+        if add(node_id):
+            return retained
+
+    # Prefer immediate graph context around matched nodes before unrelated nodes
+    # from a wider multi-hop expansion.
+    for seed_id in seed_ids:
+        for edge in graph.edges.values():
+            if edge.valid_to is not None:
+                continue
+            if edge.src == seed_id and add(edge.dst):
+                return retained
+            if edge.dst == seed_id and add(edge.src):
+                return retained
+
+    for node_id in sorted(expanded, key=lambda value: _node_sort_key(graph, value)):
+        if add(node_id):
+            return retained
+    return retained
+
+
+def _node_sort_key(graph: InMemoryKG, node_id: str) -> tuple[str, str, str]:
+    node = graph.nodes.get(node_id)
+    if node is None:
+        return ("", "", node_id)
+    return (
+        str(node.metadata.get("path") or ""),
+        str(node.metadata.get("start") or ""),
+        node.name,
+    )
+
+
+def _limit_edges(edges: list[KGEdge], *, max_edges: int) -> list[KGEdge]:
+    if max_edges <= 0:
+        return []
+    return edges[:max_edges]
+
+
 def _hit_payload(rank: int, hit: RetrievalHit) -> dict[str, Any]:
     node = hit.node
     return {
@@ -353,7 +432,7 @@ def _node_payload(node: KGNode) -> dict[str, Any]:
         "path": node.metadata.get("path"),
         "line": node.metadata.get("start"),
         "end": node.metadata.get("end"),
-        "description": node.description,
+        "description": _trim_text(node.description, DEFAULT_PAYLOAD_DESCRIPTION_CHARS),
         "metadata": _public_metadata(node.metadata),
     }
 
@@ -374,7 +453,33 @@ def _edge_payload(graph: InMemoryKG, edge: KGEdge) -> dict[str, Any]:
 
 
 def _public_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in metadata.items() if not str(key).startswith("_")}
+    return {
+        key: _trim_metadata_value(value)
+        for key, value in metadata.items()
+        if not str(key).startswith("_")
+    }
+
+
+def _trim_metadata_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return _trim_text(value, DEFAULT_PAYLOAD_METADATA_CHARS)
+    if isinstance(value, list):
+        return [_trim_metadata_value(item) for item in value[:20]]
+    if isinstance(value, tuple):
+        return [_trim_metadata_value(item) for item in value[:20]]
+    if isinstance(value, dict):
+        return {
+            str(key): _trim_metadata_value(item)
+            for key, item in list(value.items())[:20]
+            if not str(key).startswith("_")
+        }
+    return value
+
+
+def _trim_text(text: str, max_chars: int) -> str:
+    if max_chars <= 0 or len(text) <= max_chars:
+        return text
+    return text[:max_chars].rstrip() + "\n...[truncated]"
 
 
 def _read_json_file(path: Path) -> dict[str, Any] | None:

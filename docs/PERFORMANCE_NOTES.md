@@ -26,6 +26,7 @@ Interpretation:
 - Flat vector chunk search is still the fastest raw query path, but it does not return typed nodes, file/symbol structure, or graph expansion.
 - KG query is heavier than flat chunks because it scores graph nodes and returns a subgraph, but it stays below 100ms on the official VS Code samples benchmark.
 - Benchmark output now includes approximate memory/token footprint: graph pickle size, agent export estimated tokens, and per-query payload estimated tokens.
+- Query responses now have default payload budgets (`80` subgraph nodes, `160` edges, truncated text fields). Agents can raise these limits, but the default path avoids accidentally returning huge YAML/JSON/OpenAPI payloads.
 
 ## Optimizations Applied
 
@@ -34,6 +35,9 @@ Interpretation:
 - Single-file extraction no longer scans the whole repository when cross-file edges are disabled.
 - `KGService.query()` no longer runs retrieval twice for the same query.
 - Graph retrieval caches per-query node token sets so lexical prefiltering and final scoring do not tokenize the same fields repeatedly.
+- Agent/API payloads hide internal lexical-index metadata and truncate long descriptions/metadata strings.
+- File-node descriptions cap previews by character count, so one-line generated JSON files cannot dominate graph storage or query payloads.
+- MCP/HTTP/CLI query surfaces expose `max_subgraph_nodes` and `max_subgraph_edges` controls for agent-specific context budgets.
 
 ## Next Optimization Targets
 
@@ -42,3 +46,4 @@ Interpretation:
 - Run indexing in the VS Code extension as a background job with progress events, so cold index never blocks sidebar interaction.
 - Add a graph-size guardrail for huge monorepos: limit default indexed extensions, surface ignored directories, and let users opt in to expensive paths.
 - Virtualize the Graph Explorer webview if node counts grow past a few thousand, otherwise canvas/sidebar rendering can become the next bottleneck.
+- Add a true estimated-token hard cap for query output; current limits are structural/text-field budgets, not tokenizer-aware packing.
