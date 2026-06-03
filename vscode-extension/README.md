@@ -9,7 +9,7 @@ fall back to the package CLI.
 
 - `Adaptive KG: Index Workspace`
 - `Adaptive KG: Query Workspace Graph`
-- `Adaptive KG: Enable Codex MCP For Workspace`
+- `Adaptive KG: Configure Agent MCP`
 - `Adaptive KG: Show Graph Status`
 - `Adaptive KG: Open Graph Explorer`
 - `Adaptive KG: Open Agent Protocol`
@@ -17,9 +17,18 @@ fall back to the package CLI.
 - `Adaptive KG: Start Local API Server`
 - `Adaptive KG: Evaluate Local Model`
 
-The Codex MCP command writes or updates `.codex/config.toml` for the current
-workspace. MCP mode does not require model API keys from the user; Adaptive KG
-only exposes repo-memory tools and the host agent keeps using its own session.
+The MCP command opens an agent picker and writes or updates only the
+`adaptive_kg` server entry for the selected target:
+
+- Codex: `.codex/config.toml`
+- Claude Code: `.mcp.json`
+- Cursor: `.cursor/mcp.json`
+- Antigravity: `~/.gemini/antigravity/mcp_config.json`
+
+MCP mode does not require model API keys from the user; Adaptive KG only exposes
+repo-memory tools and the host agent keeps using its own session. The command
+checks whether `adaptive_kg` already exists before writing, and prompts before
+rewriting or adding another agent target.
 
 The graph explorer reads `.adaptive_kg/nodes.jsonl` and `edges.jsonl`, then lets
 you search symbols/files, filter node and edge types, inspect related edges, and

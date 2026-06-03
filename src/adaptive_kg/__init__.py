@@ -8,7 +8,15 @@ from .agent_export import export_agent_graph
 from .api import KGService
 from .code_graph import CodeGraphIndexer
 from .code_query import CodeRelationQuery
-from .encoder import HashingTextEncoder, TextEncoder, code_tokens, expanded_code_tokens
+from .encoder import (
+    GeminiEmbeddingEncoder,
+    HashingTextEncoder,
+    OpenAICompatibleEmbeddingEncoder,
+    TextEncoder,
+    code_tokens,
+    create_text_encoder,
+    expanded_code_tokens,
+)
 from .ema import (
     AdaptiveEMAUpdater,
     NodeMemory,
@@ -37,6 +45,7 @@ __all__ = [
     "CodeGraphIndexer",
     "CodeRelationQuery",
     "FlatVectorChunkRetriever",
+    "GeminiEmbeddingEncoder",
     "GraphRetriever",
     "HashingTextEncoder",
     "InMemoryKG",
@@ -50,6 +59,7 @@ __all__ = [
     "NodeMemory",
     "OllamaClient",
     "OpenAICompatibleClient",
+    "OpenAICompatibleEmbeddingEncoder",
     "OpenRouterClient",
     "GeminiClient",
     "Subgraph",
@@ -57,6 +67,7 @@ __all__ = [
     "code_tokens",
     "cosine",
     "create_api_llm",
+    "create_text_encoder",
     "expanded_code_tokens",
     "export_agent_graph",
     "load_dotenv",

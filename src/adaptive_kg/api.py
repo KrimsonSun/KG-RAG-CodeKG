@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 
 from .agent_export import export_agent_graph
 from .code_graph import CodeGraphIndexer, IndexStats
-from .encoder import HashingTextEncoder
+from .encoder import create_text_encoder
 from .graph import InMemoryKG, KGEdge, KGNode
 from .retriever import GraphRetriever, RetrievalHit
 
@@ -35,7 +35,7 @@ class KGService:
     """Persistent repo KG operations shared by HTTP, IDE, and future MCP layers."""
 
     def __init__(self, *, encoder_dim: int = 512, lexical_prefilter: int = 800) -> None:
-        self.encoder = HashingTextEncoder(dim=encoder_dim)
+        self.encoder = create_text_encoder(dim=encoder_dim)
         self.lexical_prefilter = lexical_prefilter
         self._graph_cache: dict[Path, tuple[float | None, InMemoryKG]] = {}
 

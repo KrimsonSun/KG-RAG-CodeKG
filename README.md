@@ -70,27 +70,45 @@ git check-ignore .env
 Do not commit `.env`, generated `.adaptive_kg/` state, `cache/`, or benchmark
 outputs.
 
-## MCP Vs API Keys
+## MCP, Agents, And API Keys / MCP、Agent 和 API key
 
-Default product path: use MCP. When Codex, Claude Code, Cursor, or another agent
-can call the Adaptive KG MCP server, this repo only supplies repo-memory tools.
-The agent keeps using the user's existing subscription/session, so Adaptive KG
-does not need the user to provide an API key.
+Adaptive KG's default product path is MCP, not "bring us your model key." When a
+host agent such as Codex, Claude Code, Cursor, or Antigravity can launch the
+Adaptive KG MCP server, Adaptive KG only provides local repo-memory tools. The
+agent keeps using its own account, subscription, model routing, and permission
+flow.
 
-The MCP server is not Codex-specific: `adaptive-kg-mcp --root .` is a generic
-stdio MCP process. The VS Code beta currently has a one-click command for Codex
-workspace config, but other MCP-capable coding tools can point at the same
-command when they support stdio MCP.
+默认体验应该是：用户已经在 Codex、Claude Code、Cursor、Antigravity 等工具里登录
+或配置好了模型，Adaptive KG 不再重复索要 API key。它只把当前仓库的知识图谱作为
+MCP 工具暴露出去，让这些 Agent 在需要 repo context 时来查询。
 
-中文说明：默认路线是 MCP，而不是让 Adaptive KG 自己保存用户的模型
-API key。Codex、Claude Code、Cursor 或其他支持 stdio MCP 的 coding agent
-可以继续使用它们自己的登录态、订阅或模型配置；Adaptive KG 只提供本地 repo
-memory 工具。现在 VS Code beta 里的一键配置主要面向 Codex，但
-`adaptive-kg-mcp --root .` 本身不是 Codex 专属协议。
+`adaptive-kg-mcp --root .` is a generic stdio MCP process. The VS Code extension
+can write MCP config for multiple agents from one dropdown:
 
-Direct model calls are a fallback for non-MCP workflows such as local
+- Codex workspace config: `.codex/config.toml`
+- Claude Code project config: `.mcp.json`
+- Cursor workspace config: `.cursor/mcp.json`
+- Antigravity user config: `~/.gemini/antigravity/mcp_config.json`
+
+也就是说，一键配置不是 Codex 专属能力；Codex 只是第一个接入目标。现在的设计是从
+VS Code 里选择 Agent，然后把同一个 Adaptive KG MCP server 写进对应工具的 MCP
+配置文件。
+
+For project-scoped configs such as Codex, Claude Code, and Cursor, each new repo
+normally needs its own MCP config because the tool should point at that repo's
+KG state. Antigravity currently uses a user-level MCP config file, so it is closer
+to "configure once, reuse from the agent," depending on how Antigravity launches
+stdio MCP servers for a project.
+
+对用户来说可以这么理解：项目级配置通常是“每个仓库配置一次”，这样 Agent 查询的就是
+当前仓库的 `.adaptive_kg/`；用户级配置更像“这台机器配置一次”。VS Code 插件会在写入前
+检查 `adaptive_kg` 是否已经存在：已经配置过的 Agent 不会重复追加；如果当前仓库已经
+接入了另一个 Agent，再选择新的 Agent 时会提示用户确认。
+
+Direct model calls remain a fallback for non-MCP workflows such as local
 evaluation, HTTP-provider integrations, or standalone scripts. Those paths need
-the user's own provider key. Current provider support:
+the user's own API key and are separate from a Codex/Claude/Cursor subscription.
+Current generation-provider support:
 
 - `openai`: `OPENAI_API_KEY`
 - `anthropic` / `claude`: `ANTHROPIC_API_KEY`
@@ -98,12 +116,16 @@ the user's own provider key. Current provider support:
 - `openrouter`: `OPENROUTER_API_KEY`
 - `custom`: `KG_RAG_API_KEY` plus `KG_RAG_BASE_URL` for an OpenAI-compatible API
 
-## Algorithmic Ideas
+## Algorithmic Ideas / 算法思路
 
 Adaptive KG is not meant to be another file tree. The core idea is to keep a
 typed, inspectable repo memory that a coding agent can query as a compact graph
 slice instead of re-reading the whole repository or dumping a giant repo-map into
 context.
+
+Adaptive KG 不是想替代 IDE 的文件树。文件树告诉用户“文件在哪里”；Adaptive KG
+更关心“模型重建出来的 repo 结构是什么、哪些节点和关系会进入上下文、这份 memory
+大概要占多少 token”。它服务的是 coding agent 的上下文选择，而不是人工点文件。
 
 The main algorithmic pieces are:
 
@@ -126,11 +148,22 @@ The main algorithmic pieces are:
   embedding memory for each repo-KG node, inspired by fast-wakeup/damped-update
   memory systems and Kalman-style variance-aware fusion.
 
+- **自适应节点 embedding 记忆。** 每个图节点都有自己的 `NodeMemory`。当同一个
+  file、symbol、module、test、decision 或 invariant 被再次观察到时，系统不会直接
+  覆盖旧向量，而是用 Adaptive EMA 把新观察融合进去。早期记忆更新更快；稳定节点不
+  容易被一次噪声带偏；真实代码变化出现时，surprise factor 又可以提高更新幅度，让
+  memory 重新跟上仓库变化。
+
 - **Typed code graph instead of flat chunks.** The indexer extracts files,
   symbols, modules, imports, calls, tests, docs, and agent memory entities into
   graph nodes and edges. Queries return source locations and nearby graph
   structure, so the agent sees "what depends on what" instead of only text
   snippets that happen to match the query.
+
+- **类型化代码图，而不是平铺 chunk。** 索引器会把 file、symbol、module、import、
+  call、test、doc 和 agent memory entity 抽成节点和边。查询返回的不只是文本片段，
+  还包括 source location 和邻近图结构，让模型看到“谁定义了谁、谁依赖谁、哪个测试
+  覆盖哪个实现”。
 
 - **Hybrid retrieval.** Search combines deterministic code-token matching,
   lexical inverted-index candidates, lightweight embedding similarity, and graph
@@ -138,72 +171,73 @@ The main algorithmic pieces are:
   lexical/index path keeps local queries fast and predictable without requiring
   a remote model call.
 
+- **混合检索。** 检索同时使用 deterministic code-token matching、lexical
+  inverted index、轻量 embedding similarity 和 graph expansion。这样既保留语义相似
+  性，也能保持本地速度和隐私；默认不需要远程模型调用。
+
 - **Context-budgeted graph packing.** Query responses are packed against an
   approximate token budget, with node/edge limits as secondary guardrails. The
   VS Code status view and API status expose graph storage, agent-export token
   estimates, and share of a 100M-token context window. The intended workflow is
   targeted graph slices, not full-graph dumps.
 
+- **按上下文预算打包图切片。** Query 返回结果会按近似 token budget 打包，node/edge
+  数量只是第二层 guardrail。VS Code status 和 API status 会显示图存储大小、agent
+  export 的 token 估算，以及相对于 100M-token context window 的占比。目标不是 dump
+  整张图，而是按任务拿刚好够用的子图。
+
 - **Agent-verifiable memory updates.** Generated graph exports are treated as
   machine state, while agent-proposed facts go through a pending-update protocol
   that can be reviewed before becoming durable memory. This keeps the memory
   useful for future agents without making hallucinated facts silently permanent.
 
-What this is **not** yet: it is not a learned graph database, and the current
-default encoder is a deterministic hashing encoder for local/offline behavior.
-The adaptive embedding mechanism is implemented at the node-memory update layer;
-future work can swap in stronger provider or local embeddings without changing
-the graph/update protocol.
+- **可审核的 agent 记忆更新。** 生成的 graph export 被当作机器状态；agent 提出的
+  新事实会进入 pending-update protocol，之后可以审核再写入 durable memory，避免
+  hallucinated fact 悄悄变成长期记忆。
 
-### 中文说明：算法创新点
+This does **not** require training a model to be useful. The default encoder is a
+deterministic hashing encoder so indexing works locally and offline. A stronger
+embedding backend is optional developer infrastructure: it can call a separate
+embedding API or a local embedding model to create better vectors, then Adaptive
+EMA decides how those vectors update over time. This is not the same thing as a
+chat-agent subscription, and it is not required for MCP mode.
 
-Adaptive KG 不是想替代 IDE 里的文件树。文件树告诉用户“文件在哪里”，而
-Adaptive KG 更关心“模型理解到的 repo 结构是什么、哪些节点和关系会被放进
-上下文、这些 memory 大概要占多少 token”。它的目标是让 coding agent 查询一个
-紧凑的图切片，而不是每次重新读完整仓库，或者把一个巨大的 repo-map 全部塞进
-上下文窗口。
+这件事不是必须先训练模型才能继续。默认 hashing encoder 是为了保证本地、离线、可测试。
+更现实的下一步是把 embedding backend 做成可选项：需要更高语义质量时，开发者可以单独接
+OpenAI embedding API、Gemini embedding API、本地 embedding 模型，或 OpenAI-compatible
+自定义接口。这里的 embedding API 和 Codex/Claude/Cursor 的 LLM 订阅不是一回事；普通
+MCP 用户不需要配置它。真正训练或 fine-tune embedding 模型可以作为后续研究方向，但不是
+MVP 的前置条件。
 
-主要算法思路包括：
+Optional embedding backends are controlled by environment variables. If none of
+these are set, Adaptive KG stays fully offline:
 
-- **Adaptive node embedding memory（自适应节点 embedding 记忆）。** 每个图节点
-  都保存一个 `NodeMemory`，里面有当前 embedding、观察次数、方差 EMA 和最近一次
-  salience 信号。当同一个文件、symbol、module、test、decision 或 invariant 再次
-  被观察到时，系统不会直接用新向量覆盖旧向量，而是用 Adaptive EMA 更新：
+```bash
+# Default: offline deterministic hashing
+ADAPTIVE_KG_EMBEDDING_PROVIDER=hashing
 
-  ```text
-  alpha_eff = base_alpha(n_obs)
-              * surprise_factor(diff_sq, var_ema, n_obs)
-              * emotion_boost(salience)
-              * confidence_factor(confidence)
-  ```
+# OpenAI embeddings
+ADAPTIVE_KG_EMBEDDING_PROVIDER=openai
+OPENAI_API_KEY=...
+ADAPTIVE_KG_EMBEDDING_MODEL=text-embedding-3-small
 
-  直观上，早期记忆更新更快；已经稳定的节点不会被一次噪声观察轻易带偏；如果新观察
-  和历史分布差异很大，系统又可以提高更新幅度，让 memory 对真实代码变化重新敏感。
-  所以这里说的 adaptive embedding，准确地讲是“节点 embedding 的在线自适应记忆
-  更新机制”，不是声称当前已经训练了一个专有的大模型 embedding。
+# Gemini embeddings
+ADAPTIVE_KG_EMBEDDING_PROVIDER=gemini
+GEMINI_API_KEY=...
+ADAPTIVE_KG_EMBEDDING_MODEL=gemini-embedding-001
 
-- **Typed code graph（类型化代码图）而不是 flat chunks。** 索引器会把 file、
-  symbol、module、import、call、test、doc 和 agent memory entity 抽成节点和边。
-  查询返回的不只是文本片段，还包括 source location 和邻近图结构，让模型看到
-  “谁定义了谁、谁依赖谁、哪个测试覆盖哪个实现”。
+# OpenRouter or another OpenAI-compatible embeddings endpoint
+ADAPTIVE_KG_EMBEDDING_PROVIDER=openrouter
+OPENROUTER_API_KEY=...
+ADAPTIVE_KG_EMBEDDING_PROVIDER=custom
+KG_RAG_BASE_URL=https://your-openai-compatible-endpoint/v1
+KG_RAG_API_KEY=...
+KG_RAG_EMBEDDING_MODEL=...
+```
 
-- **Hybrid retrieval（混合检索）。** 检索同时使用 deterministic code-token matching、
-  lexical inverted index、轻量 embedding similarity 和 graph expansion。这样既能保留
-  语义相似性，也能在本地保持可预测的速度和隐私，不需要默认调用远程模型。
-
-- **Context-budgeted graph packing（按上下文预算打包图切片）。** Query 返回结果会按
-  近似 token budget 打包，node/edge 数量只是第二层 guardrail。VS Code status 和 API
-  status 会显示图存储大小、agent export 的 token 估算，以及相对于 100M-token context
-  window 的占比。产品目标不是 dump 整张图，而是按任务拿刚好够用的子图。
-
-- **Agent-verifiable memory updates（可审核的 agent 记忆更新）。** 生成的 graph export
-  被当作机器状态；agent 提出的新事实会进入 pending-update protocol，之后可以审核再
-  写入 durable memory，避免 hallucinated fact 悄悄变成长期记忆。
-
-当前还没有完成的部分也要讲清楚：它现在不是 learned graph database；默认 encoder 是
-为了本地/offline 可用而做的 deterministic hashing encoder。adaptive embedding 目前
-发生在 node-memory update 层，未来可以替换成 OpenAI、Claude、Gemini、本地模型或自定义
-embedding provider，而不需要重写图结构和更新协议。
+如果切换 embedding backend，建议重新索引仓库，因为旧图里的向量维度和新 backend
+可能不同。这个选择是有意保守的：默认不花钱；只有开发者明确打开 API-backed embedding
+时才会调用外部 embedding API。
 
 ## Development Direction
 

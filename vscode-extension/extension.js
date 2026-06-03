@@ -2,6 +2,7 @@ const vscode = require("vscode");
 const cp = require("child_process");
 const fs = require("fs");
 const http = require("http");
+const os = require("os");
 const path = require("path");
 
 let output;
@@ -26,19 +27,26 @@ const I18N = {
     nodes: "nodes",
     edges: "edges",
     pendingUpdates: "Pending updates",
-    sidebarSubtitle: "Repo memory for coding agents. Index a workspace, inspect graph health, then let Codex use MCP tools.",
+    sidebarSubtitle: "Repo memory for coding agents. Index a workspace, inspect graph health, then connect it to your agent through MCP.",
     indexWorkspace: "Index Workspace",
     queryWorkspace: "Query Workspace Graph",
     openExplorer: "Open Graph Explorer",
     showStatus: "Show Graph Status",
-    enableMcp: "Enable Codex MCP",
+    enableMcp: "Configure Agent MCP",
     openProtocol: "Open Agent Protocol",
     reviewUpdates: "Review Pending Updates",
     nodeTypes: "Node types",
     noTypes: "Index the workspace to populate graph types.",
     noWorkspace: "Open a workspace folder to use Adaptive KG.",
-    mcpEnabled: "Adaptive KG Codex MCP enabled. Restart Codex to load the tool.",
-    mcpWriteFailed: "Could not write Codex MCP config"
+    chooseAgent: "Choose an agent MCP config",
+    mcpEnabled: "Adaptive KG MCP configured for {agent}. Restart the agent to load the tool.",
+    mcpAlreadyConfigured: "Adaptive KG MCP is already configured for {agent}.",
+    mcpOtherAgentsConfigured: "Adaptive KG MCP is already configured for {agents}. Configure it for {agent} too?",
+    rewriteMcp: "Rewrite Config",
+    configureMcp: "Configure",
+    configured: "Configured",
+    notConfigured: "Not configured",
+    mcpWriteFailed: "Could not write MCP config"
   },
   "zh-CN": {
     openWorkspace: "请先打开一个工作区文件夹再使用 Adaptive KG。",
@@ -58,19 +66,26 @@ const I18N = {
     nodes: "节点",
     edges: "边",
     pendingUpdates: "待处理更新",
-    sidebarSubtitle: "面向编码 Agent 的仓库记忆。先为工作区建图，检查图状态，再让 Codex 通过 MCP 使用它。",
+    sidebarSubtitle: "面向编码 Agent 的仓库记忆。先为工作区建图，检查图状态，再通过 MCP 接入你正在用的 Agent。",
     indexWorkspace: "索引工作区",
     queryWorkspace: "查询工作区图",
     openExplorer: "打开图浏览器",
     showStatus: "显示图状态",
-    enableMcp: "启用 Codex MCP",
+    enableMcp: "配置 Agent MCP",
     openProtocol: "打开 Agent 协议",
     reviewUpdates: "查看待处理更新",
     nodeTypes: "节点类型",
     noTypes: "索引工作区后会显示图类型。",
     noWorkspace: "打开一个工作区文件夹后即可使用 Adaptive KG。",
-    mcpEnabled: "Adaptive KG Codex MCP 已启用。请重启 Codex 以加载工具。",
-    mcpWriteFailed: "无法写入 Codex MCP 配置"
+    chooseAgent: "选择要写入的 Agent MCP 配置",
+    mcpEnabled: "已为 {agent} 配置 Adaptive KG MCP。请重启该 Agent 以加载工具。",
+    mcpAlreadyConfigured: "{agent} 已经配置过 Adaptive KG MCP。",
+    mcpOtherAgentsConfigured: "当前已经为 {agents} 配置过 Adaptive KG MCP。还要为 {agent} 配置吗？",
+    rewriteMcp: "重新写入配置",
+    configureMcp: "继续配置",
+    configured: "已配置",
+    notConfigured: "未配置",
+    mcpWriteFailed: "无法写入 MCP 配置"
   }
 };
 
@@ -120,7 +135,7 @@ class AdaptiveKGSidebarProvider {
         root: workspace.fsPath
       }) || await runCodeCli(["status", workspace.fsPath, "--json"]);
     }
-    const mcpStatus = workspace ? readCodexMcpStatus(workspace.fsPath) : { configured: false };
+    const mcpStatus = workspace ? readMcpStatus(workspace.fsPath) : { configured: false };
     this.view.webview.html = renderSidebarHtml(status, Boolean(workspace), mcpStatus);
   }
 }
@@ -251,35 +266,51 @@ async function enableCodexMcp() {
   const config = vscode.workspace.getConfiguration("adaptiveKg");
   const pythonPath = config.get("pythonPath", "python");
   const runtime = resolvePythonRuntime(workspace.fsPath);
-  const pythonPathEnv = runtime.sourceRoot === workspace.fsPath
-    ? "src"
-    : path.join(runtime.sourceRoot, "src");
-  const mcpArgs = pythonModuleArgs("adaptive_kg.coding.mcp", ["--root", "."], runtime.sourceRoot);
-  const codexDir = path.join(workspace.fsPath, ".codex");
-  const configPath = path.join(codexDir, "config.toml");
-  const section = [
-    "[mcp_servers.adaptive_kg]",
-    `command = ${tomlString(pythonPath)}`,
-    `args = ${tomlArray(mcpArgs)}`,
-    `env = { PYTHONPATH = ${tomlString(pythonPathEnv)} }`,
-    "startup_timeout_sec = 10",
-    "tool_timeout_sec = 60",
-    "enabled = true",
-    ""
-  ].join("\n");
+  const pythonPathEnv = path.join(runtime.sourceRoot, "src");
+  const mcpArgs = pythonModuleArgs("adaptive_kg.coding.mcp", ["--root", workspace.fsPath], runtime.sourceRoot);
+  const server = {
+    command: pythonPath,
+    args: mcpArgs,
+    env: { PYTHONPATH: pythonPathEnv }
+  };
+  const agents = mcpAgentOptions(workspace.fsPath);
+  const configuredAgents = agents.filter((agent) => isAgentMcpConfigured(agent));
+  const L = I18N[getLanguage()];
+  const picked = await vscode.window.showQuickPick(
+    agents.map((agent) => ({
+      label: agent.label,
+      description: `${isAgentMcpConfigured(agent) ? L.configured : L.notConfigured} · ${agent.scope}`,
+      detail: agent.configPath,
+      agent
+    })),
+    { title: t("chooseAgent"), placeHolder: "Codex / Claude Code / Cursor / Antigravity" }
+  );
+  if (!picked) return;
+  const alreadyConfigured = isAgentMcpConfigured(picked.agent);
+  if (alreadyConfigured) {
+    const choice = await vscode.window.showInformationMessage(
+      t("mcpAlreadyConfigured").replace("{agent}", picked.agent.label),
+      t("rewriteMcp")
+    );
+    if (choice !== t("rewriteMcp")) return;
+  } else if (configuredAgents.length) {
+    const otherAgents = configuredAgents.map((agent) => agent.label).join(", ");
+    const choice = await vscode.window.showWarningMessage(
+      t("mcpOtherAgentsConfigured")
+        .replace("{agents}", otherAgents)
+        .replace("{agent}", picked.agent.label),
+      t("configureMcp")
+    );
+    if (choice !== t("configureMcp")) return;
+  }
 
   try {
-    fs.mkdirSync(codexDir, { recursive: true });
-    const existing = fs.existsSync(configPath)
-      ? fs.readFileSync(configPath, "utf8")
-      : "";
-    const next = upsertTomlSection(existing, "mcp_servers.adaptive_kg", section);
-    fs.writeFileSync(configPath, next, "utf8");
-    output.appendLine(`Wrote Codex MCP config: ${configPath}`);
+    const configPath = writeMcpConfig(picked.agent, server);
+    output.appendLine(`Wrote ${picked.agent.label} MCP config: ${configPath}`);
     output.appendLine(`Adaptive KG MCP PYTHONPATH=${pythonPathEnv}`);
     output.appendLine("Adaptive KG MCP uses the host agent session; no model API key is required.");
     output.show(true);
-    vscode.window.showInformationMessage(t("mcpEnabled"));
+    vscode.window.showInformationMessage(t("mcpEnabled").replace("{agent}", picked.agent.label));
   } catch (error) {
     vscode.window.showErrorMessage(`${t("mcpWriteFailed")}: ${error.message}`);
   }
@@ -824,6 +855,9 @@ function renderSidebarHtml(status, hasWorkspace, mcpStatus) {
   const graphReady = Boolean(status?.graph_exists);
   const exportReady = Boolean(status?.agent_export_exists);
   const mcpReady = Boolean(mcpStatus?.configured);
+  const mcpLabel = mcpReady && mcpStatus?.configuredAgents?.length
+    ? `${L.mcpReady}: ${mcpStatus.configuredAgents.join(", ")}`
+    : (mcpReady ? L.mcpReady : L.mcpMissing);
   const storage = status?.storage_profile || {};
   const config = vscode.workspace.getConfiguration("adaptiveKg");
   const queryBudget = config.get("maxPayloadTokens", status?.query_defaults?.max_payload_tokens || 12000);
@@ -950,7 +984,7 @@ function renderSidebarHtml(status, hasWorkspace, mcpStatus) {
     <div class="card">
       <span class="pill ${graphReady ? "ready" : ""}">${graphReady ? escapeHtml(L.graphReady) : escapeHtml(L.noGraph)}</span>
       <span class="pill ${exportReady ? "ready" : ""}">${exportReady ? escapeHtml(L.exportReady) : escapeHtml(L.exportMissing)}</span>
-      <span class="pill ${mcpReady ? "ready" : ""}" title="${escapeHtml(mcpStatus?.configPath || "")}">${mcpReady ? escapeHtml(L.mcpReady) : escapeHtml(L.mcpMissing)}</span>
+      <span class="pill ${mcpReady ? "ready" : ""}" title="${escapeHtml(mcpStatus?.configPath || "")}">${escapeHtml(mcpLabel)}</span>
       <div class="metric">
         <div><strong>${summary.nodes ?? 0}</strong><span class="muted">${escapeHtml(L.nodes)}</span></div>
         <div><strong>${summary.edges ?? 0}</strong><span class="muted">${escapeHtml(L.edges)}</span></div>
@@ -1023,15 +1057,125 @@ function getLanguage() {
   return vscodeLanguage.startsWith("zh") ? "zh-CN" : "en";
 }
 
-function readCodexMcpStatus(workspaceRoot) {
-  const configPath = path.join(workspaceRoot, ".codex", "config.toml");
-  if (!fs.existsSync(configPath)) {
-    return { configured: false, configPath };
+function mcpAgentOptions(workspaceRoot) {
+  return [
+    {
+      id: "codex",
+      label: "Codex",
+      scope: "workspace .codex/config.toml",
+      configPath: path.join(workspaceRoot, ".codex", "config.toml"),
+      format: "codexToml"
+    },
+    {
+      id: "claude-code",
+      label: "Claude Code",
+      scope: "project .mcp.json",
+      configPath: path.join(workspaceRoot, ".mcp.json"),
+      format: "mcpJson"
+    },
+    {
+      id: "cursor",
+      label: "Cursor",
+      scope: "workspace .cursor/mcp.json",
+      configPath: path.join(workspaceRoot, ".cursor", "mcp.json"),
+      format: "mcpJson"
+    },
+    {
+      id: "antigravity",
+      label: "Antigravity",
+      scope: "user ~/.gemini/antigravity/mcp_config.json",
+      configPath: path.join(userHomeDir(), ".gemini", "antigravity", "mcp_config.json"),
+      format: "mcpJson"
+    }
+  ];
+}
+
+function writeMcpConfig(agent, server) {
+  if (agent.format === "codexToml") {
+    const section = [
+      "[mcp_servers.adaptive_kg]",
+      `command = ${tomlString(server.command)}`,
+      `args = ${tomlArray(server.args)}`,
+      `env = { PYTHONPATH = ${tomlString(server.env.PYTHONPATH)} }`,
+      "startup_timeout_sec = 10",
+      "tool_timeout_sec = 60",
+      "enabled = true",
+      ""
+    ].join("\n");
+    fs.mkdirSync(path.dirname(agent.configPath), { recursive: true });
+    const existing = fs.existsSync(agent.configPath)
+      ? fs.readFileSync(agent.configPath, "utf8")
+      : "";
+    const next = upsertTomlSection(existing, "mcp_servers.adaptive_kg", section);
+    fs.writeFileSync(agent.configPath, next, "utf8");
+    return agent.configPath;
   }
-  const text = fs.readFileSync(configPath, "utf8");
-  const configured = /\[mcp_servers\.adaptive_kg\]/.test(text) &&
-    !/\[mcp_servers\.adaptive_kg\][\s\S]*?enabled\s*=\s*false/.test(text);
-  return { configured, configPath };
+  writeMcpJsonConfig(agent.configPath, server);
+  return agent.configPath;
+}
+
+function writeMcpJsonConfig(configPath, server) {
+  fs.mkdirSync(path.dirname(configPath), { recursive: true });
+  const existing = readJsonFile(configPath);
+  const next = {
+    ...existing,
+    mcpServers: {
+      ...(existing.mcpServers && typeof existing.mcpServers === "object" ? existing.mcpServers : {}),
+      adaptive_kg: {
+        type: "stdio",
+        command: server.command,
+        args: server.args,
+        env: server.env
+      }
+    }
+  };
+  fs.writeFileSync(configPath, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+}
+
+function readMcpStatus(workspaceRoot) {
+  const agents = mcpAgentOptions(workspaceRoot);
+  const configuredAgents = agents.filter((agent) => isAgentMcpConfigured(agent));
+  return {
+    configured: configuredAgents.length > 0,
+    configPath: configuredAgents.map((agent) => `${agent.label}: ${agent.configPath}`).join("\n"),
+    configuredAgents: configuredAgents.map((agent) => agent.label)
+  };
+}
+
+function isAgentMcpConfigured(agent) {
+  if (!fs.existsSync(agent.configPath)) {
+    return false;
+  }
+  if (agent.format === "codexToml") {
+    const text = fs.readFileSync(agent.configPath, "utf8");
+    return /\[mcp_servers\.adaptive_kg\]/.test(text) &&
+      !/\[mcp_servers\.adaptive_kg\][\s\S]*?enabled\s*=\s*false/.test(text);
+  }
+  try {
+    const config = readJsonFile(agent.configPath);
+    return Boolean(config?.mcpServers?.adaptive_kg);
+  } catch (_error) {
+    return false;
+  }
+}
+
+function readJsonFile(filePath) {
+  if (!fs.existsSync(filePath)) {
+    return {};
+  }
+  const text = fs.readFileSync(filePath, "utf8").trim();
+  if (!text) {
+    return {};
+  }
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new Error(`${filePath} is not valid JSON: ${error.message}`);
+  }
+}
+
+function userHomeDir() {
+  return os.homedir() || process.env.HOME || process.env.USERPROFILE || "";
 }
 
 function resolvePythonRuntime(workspaceRoot) {
