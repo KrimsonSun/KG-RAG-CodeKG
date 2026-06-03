@@ -45,6 +45,10 @@ def main() -> int:
     parser.add_argument("--out", type=Path, help="Optional path to write the JSON benchmark payload")
     args = parser.parse_args()
 
+    missing_roots = [root for root in args.roots if not root.exists() or not root.is_dir()]
+    if missing_roots:
+        parser.error("benchmark roots must be existing directories: " + ", ".join(str(root) for root in missing_roots))
+
     queries = args.queries or DEFAULT_QUERIES
     results = [
         benchmark_repo(root.resolve(), queries=queries, top_k=args.top_k, hops=args.hops)
