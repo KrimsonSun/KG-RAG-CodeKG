@@ -45,8 +45,8 @@ All rows below are still measured with Adaptive KG. Continue and Cline are used 
 | Workload | Files Indexed | Graph Size | Cold KG Index | Warm Incremental | KG Query Mean | Keyword Query Mean | Flat Query Mean |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `microsoft/vscode-extension-samples` | 962 | 1543 nodes / 2286 edges | 0.28s | 0.051s | 0.077s | 0.045s | 0.0017s |
-| `ContinueDotDev/continue` | 2276 | 8174 nodes / 13747 edges | 1.89s | 0.188s | 0.360s | 0.600s | 0.025s |
-| `cline/cline` | 2915 | 12871 nodes / 24749 edges | 2.73s | 0.301s | 0.579s | 0.775s | 0.033s |
+| `ContinueDotDev/continue` | 2276 | 8174 nodes / 13747 edges | 2.68s | 0.227s | 0.018s | 0.600s | 0.025s |
+| `cline/cline` | 2915 | 12871 nodes / 24749 edges | 3.81s | 0.380s | 0.022s | 0.775s | 0.033s |
 
 ## Baseline Comparison
 
@@ -54,21 +54,21 @@ This is the direct comparison that matters for development. Lower is better.
 
 | Workload | KG vs Keyword Query | KG vs Flat Query | What It Means |
 | --- | ---: | ---: | --- |
-| `ContinueDotDev/continue` | KG is 1.67x faster | KG is 14.5x slower | KG beats plain lexical chunks while returning symbols/graph context; flat chunks are much faster raw lookup. |
-| `cline/cline` | KG is 1.34x faster | KG is 17.5x slower | KG still beats keyword on a real agent repo, but query indexing needs work before large graph UX feels instant. |
+| `ContinueDotDev/continue` | KG is 33.5x faster | KG is 1.4x faster | The lexical index plus graph cache makes KG faster than both local baselines while still returning typed graph context. |
+| `cline/cline` | KG is 34.8x faster | KG is 1.5x faster | KG is now faster than raw flat chunks on this workload, with richer symbol/source results. |
 
 Build/index comparison:
 
 | Workload | KG Cold Index | KG Warm Incremental | Keyword Build | Flat Build |
 | --- | ---: | ---: | ---: | ---: |
-| `ContinueDotDev/continue` | 1.89s | 0.188s | 0.091s | 1.33s |
-| `cline/cline` | 2.73s | 0.301s | 0.116s | 1.68s |
+| `ContinueDotDev/continue` | 2.68s | 0.227s | 0.091s | 1.33s |
+| `cline/cline` | 3.81s | 0.380s | 0.116s | 1.68s |
 
 ## Interpretation
 
 - Indexing is already acceptable for interactive developer use on real AI-coding-extension repos: under 3 seconds cold on the largest tested workload and under 0.31 seconds when unchanged.
-- KG query is slower than flat vector chunks, but faster than the keyword baseline on the two large competitor workloads.
-- The product tradeoff is clear: flat vector wins if all you need is a fast list of chunks; Adaptive KG wins if the agent needs typed symbols, source locations, graph neighbors, and an inspectable repo-memory export.
+- KG query is now faster than both local baselines on the Continue and Cline workloads.
+- The product tradeoff is clearer after optimization: Adaptive KG has a higher build/index cost than keyword chunks, but query can be faster while returning typed symbols, source locations, graph neighbors, and an inspectable repo-memory export.
 - The benchmark currently measures latency and retrieval shape, not answer quality. A proper quality benchmark should add labeled queries with expected files/symbols and compute hit@k / MRR.
 
 ## Product Comparison

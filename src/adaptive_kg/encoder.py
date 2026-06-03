@@ -42,6 +42,18 @@ def code_tokens(text: str) -> list[str]:
     return tokens
 
 
+def expanded_code_tokens(text: str) -> set[str]:
+    """Tokenize code text and add a tiny plural/singular expansion."""
+
+    expanded = set(code_tokens(text))
+    for token in list(expanded):
+        if len(token) > 3 and token.endswith("s"):
+            expanded.add(token[:-1])
+        elif len(token) > 3:
+            expanded.add(token + "s")
+    return expanded
+
+
 @dataclass
 class HashingTextEncoder:
     """Deterministic bag-of-tokens encoder with no learned dependencies.

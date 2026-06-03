@@ -5,8 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .ema import cosine
-from .encoder import TextEncoder, code_tokens
+from .encoder import TextEncoder, expanded_code_tokens
 from .graph import InMemoryKG, KGNode, Subgraph
+
+LEXICAL_TOKENS_META = "_lexical_tokens"
+LEXICAL_INDEX_META = "_lexical_index"
 
 
 @dataclass
@@ -32,10 +35,14 @@ class GraphRetriever:
             node for node in self.graph.nodes.values()
             if node_types is None or node.type in node_types
         ]
-        query_tokens = _expanded_tokens(code_tokens(query))
+        query_tokens = expanded_code_tokens(query)
         token_cache: dict[tuple[str, str], set[str]] = {}
         if self.lexical_prefilter is not None and len(candidates) > self.lexical_prefilter:
-            candidates = _prefilter_nodes(query_tokens, candidates, self.lexical_prefilter, token_cache)
+            indexed_candidates = self._indexed_candidates(query_tokens, node_types=node_types)
+            if indexed_candidates:
+                candidates = indexed_candidates
+            if len(candidates) > self.lexical_prefilter:
+                candidates = _prefilter_nodes(query_tokens, candidates, self.lexical_prefilter, token_cache)
 
         q = self.encoder.encode(query)
         hits: list[RetrievalHit] = []
@@ -52,6 +59,21 @@ class GraphRetriever:
             hits.append(RetrievalHit(node=node, score=score))
         hits.sort(key=lambda hit: hit.score, reverse=True)
         return hits[:top_k]
+
+    def _indexed_candidates(self, query_tokens: set[str], *, node_types: set[str] | None) -> list[KGNode]:
+        index = self.graph.metadata.get(LEXICAL_INDEX_META)
+        if not isinstance(index, dict):
+            return []
+        node_ids: set[str] = set()
+        for token in query_tokens:
+            ids = index.get(token)
+            if isinstance(ids, (set, list, tuple)):
+                node_ids.update(ids)
+        return [
+            node for node_id in node_ids
+            if (node := self.graph.nodes.get(node_id)) is not None
+            and (node_types is None or node.type in node_types)
+        ]
 
     def retrieve(
         self,
@@ -116,6 +138,13 @@ def _node_field_tokens(
     cached = token_cache.get(cache_key)
     if cached is not None:
         return cached
+    precomputed = node.metadata.get(LEXICAL_TOKENS_META)
+    if isinstance(precomputed, dict):
+        values = precomputed.get(field)
+        if isinstance(values, (list, set, tuple)):
+            tokens = set(values)
+            token_cache[cache_key] = tokens
+            return tokens
     if field == "name":
         text = node.name
     elif field == "path":
@@ -124,16 +153,6 @@ def _node_field_tokens(
         text = node.description
     else:
         text = ""
-    tokens = _expanded_tokens(code_tokens(text))
+    tokens = expanded_code_tokens(text)
     token_cache[cache_key] = tokens
     return tokens
-
-
-def _expanded_tokens(tokens: list[str]) -> set[str]:
-    expanded = set(tokens)
-    for token in tokens:
-        if len(token) > 3 and token.endswith("s"):
-            expanded.add(token[:-1])
-        elif len(token) > 3:
-            expanded.add(token + "s")
-    return expanded

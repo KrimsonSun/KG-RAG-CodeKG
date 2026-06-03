@@ -8,7 +8,7 @@ from .agent_export import export_agent_graph
 from .api import KGService
 from .code_graph import CodeGraphIndexer
 from .code_query import CodeRelationQuery
-from .encoder import HashingTextEncoder, TextEncoder, code_tokens
+from .encoder import HashingTextEncoder, TextEncoder, code_tokens, expanded_code_tokens
 from .ema import (
     AdaptiveEMAUpdater,
     NodeMemory,
@@ -57,6 +57,7 @@ __all__ = [
     "code_tokens",
     "cosine",
     "create_api_llm",
+    "expanded_code_tokens",
     "export_agent_graph",
     "load_dotenv",
     "random_unit_vector",

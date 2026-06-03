@@ -31,6 +31,7 @@ class KGService:
     def __init__(self, *, encoder_dim: int = 512, lexical_prefilter: int = 800) -> None:
         self.encoder = HashingTextEncoder(dim=encoder_dim)
         self.lexical_prefilter = lexical_prefilter
+        self._graph_cache: dict[Path, tuple[float | None, InMemoryKG]] = {}
 
     def index_workspace(
         self,
@@ -51,6 +52,7 @@ class KGService:
         export_manifest = None
         if agent_export:
             export_manifest = export_agent_graph(graph, root_path, graph_file.parent)
+        self._cache_graph(graph_file, graph)
 
         return {
             "root": str(root_path),
@@ -114,6 +116,7 @@ class KGService:
         removed_nodes = graph.remove_nodes_by_path(path)
         removed_edges = graph.remove_edges_by_metadata("source_path", path)
         graph.save(graph_file)
+        self._cache_graph(graph_file, graph)
 
         export_manifest = None
         if agent_export and root_path is not None:
@@ -204,9 +207,21 @@ class KGService:
         }
 
     def _load_graph(self, graph_path: Path) -> InMemoryKG:
+        graph_path = graph_path.resolve()
         if graph_path.exists():
-            return InMemoryKG.load(graph_path)
+            mtime = graph_path.stat().st_mtime
+            cached = self._graph_cache.get(graph_path)
+            if cached is not None and cached[0] == mtime:
+                return cached[1]
+            graph = InMemoryKG.load(graph_path)
+            self._graph_cache[graph_path] = (mtime, graph)
+            return graph
         return InMemoryKG()
+
+    def _cache_graph(self, graph_path: Path, graph: InMemoryKG) -> None:
+        graph_path = graph_path.resolve()
+        mtime = graph_path.stat().st_mtime if graph_path.exists() else None
+        self._graph_cache[graph_path] = (mtime, graph)
 
 
 def make_handler(service: KGService) -> type[BaseHTTPRequestHandler]:

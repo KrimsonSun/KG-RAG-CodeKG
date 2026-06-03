@@ -5,9 +5,13 @@ from __future__ import annotations
 import time
 
 from .ema import AdaptiveEMAUpdater
-from .encoder import TextEncoder
+from .encoder import TextEncoder, expanded_code_tokens
 from .extractor import EdgeCandidate, NodeCandidate
 from .graph import InMemoryKG, KGNode
+
+LEXICAL_TOKENS_META = "_lexical_tokens"
+LEXICAL_INDEX_META = "_lexical_index"
+LEXICAL_INDEX_NODE_TOKENS_META = "_lexical_index_tokens"
 
 
 class GraphWriter:
@@ -39,9 +43,14 @@ class GraphWriter:
         touched: list[KGNode] = []
 
         for candidate in nodes:
+            metadata = _metadata_with_lexical_tokens(
+                candidate.name,
+                candidate.description,
+                candidate.metadata,
+            )
             embedding = candidate.embedding
             if embedding is None:
-                embedding_text = candidate.metadata.get("embedding_text")
+                embedding_text = metadata.get("embedding_text")
                 if embedding_text is None and candidate.external_id is not None and candidate.type in {"Module", "Type"}:
                     embedding_text = candidate.name
                 embedding = self.encoder.encode(embedding_text or candidate.description or candidate.name)
@@ -56,6 +65,10 @@ class GraphWriter:
                     threshold=self.match_threshold,
                 )
 
+            old_index_tokens: set[str] = set()
+            if node is not None:
+                old_index_tokens = _node_index_tokens(node)
+
             if node is None:
                 node = self.graph.add_node(
                     candidate.type,
@@ -64,19 +77,20 @@ class GraphWriter:
                     embedding,
                     external_id=candidate.external_id,
                     importance_score=candidate.importance_score,
-                    metadata=candidate.metadata,
+                    metadata=metadata,
                 )
             else:
                 self.updater.update(node.memory, embedding)
                 node.name = candidate.name or node.name
                 node.description = candidate.description or node.description
                 node.importance_score = max(node.importance_score, candidate.importance_score)
-                node.metadata.update(candidate.metadata)
+                node.metadata.update(metadata)
                 if candidate.external_id is not None:
                     self.graph.external_index[candidate.external_id] = node.id
                     node.metadata["external_id"] = candidate.external_id
                 node.last_updated_at = time.time()
 
+            _update_lexical_index(self.graph, node, old_index_tokens)
             if candidate.external_id is not None:
                 resolved[candidate.external_id] = node
             touched.append(node)
@@ -101,3 +115,53 @@ class GraphWriter:
                 edges_written += 1
 
         return touched, edges_written
+
+
+def _metadata_with_lexical_tokens(name: str, description: str, metadata: dict) -> dict:
+    enriched = dict(metadata)
+    path = str(enriched.get("path", ""))
+    lexical_tokens = {
+        "name": sorted(expanded_code_tokens(name)),
+        "path": sorted(expanded_code_tokens(path)),
+        "description": sorted(expanded_code_tokens(description)),
+    }
+    enriched[LEXICAL_TOKENS_META] = lexical_tokens
+    index_tokens: set[str] = set()
+    for tokens in lexical_tokens.values():
+        index_tokens.update(tokens)
+    enriched[LEXICAL_INDEX_NODE_TOKENS_META] = sorted(index_tokens)
+    return enriched
+
+
+def _node_index_tokens(node: KGNode) -> set[str]:
+    tokens = node.metadata.get(LEXICAL_INDEX_NODE_TOKENS_META, [])
+    if isinstance(tokens, (list, set, tuple)):
+        return set(tokens)
+    return set()
+
+
+def _update_lexical_index(graph: InMemoryKG, node: KGNode, old_tokens: set[str]) -> None:
+    index = graph.metadata.setdefault(LEXICAL_INDEX_META, {})
+    if not isinstance(index, dict):
+        index = {}
+        graph.metadata[LEXICAL_INDEX_META] = index
+    new_tokens = _node_index_tokens(node)
+    for token in old_tokens - new_tokens:
+        ids = index.get(token)
+        if isinstance(ids, set):
+            ids.discard(node.id)
+            if not ids:
+                index.pop(token, None)
+        elif isinstance(ids, list):
+            remaining = [node_id for node_id in ids if node_id != node.id]
+            if remaining:
+                index[token] = remaining
+            else:
+                index.pop(token, None)
+    for token in new_tokens:
+        ids = index.setdefault(token, set())
+        if isinstance(ids, set):
+            ids.add(node.id)
+        elif isinstance(ids, list):
+            if node.id not in ids:
+                ids.append(node.id)
