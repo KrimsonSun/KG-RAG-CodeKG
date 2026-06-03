@@ -354,7 +354,7 @@ def _node_payload(node: KGNode) -> dict[str, Any]:
         "line": node.metadata.get("start"),
         "end": node.metadata.get("end"),
         "description": node.description,
-        "metadata": node.metadata,
+        "metadata": _public_metadata(node.metadata),
     }
 
 
@@ -369,8 +369,12 @@ def _edge_payload(graph: InMemoryKG, edge: KGEdge) -> dict[str, Any]:
         "dst_name": dst.name if dst else None,
         "type": edge.type,
         "confidence": edge.confidence,
-        "metadata": edge.metadata,
+        "metadata": _public_metadata(edge.metadata),
     }
+
+
+def _public_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in metadata.items() if not str(key).startswith("_")}
 
 
 def _read_json_file(path: Path) -> dict[str, Any] | None:

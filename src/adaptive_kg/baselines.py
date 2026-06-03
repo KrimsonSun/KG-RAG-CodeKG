@@ -98,7 +98,7 @@ def _chunks_from_root(root: str | Path, *, max_lines: int) -> list[Chunk]:
         base = Path(dirpath)
         for filename in filenames:
             path = base / filename
-            if path.suffix in {".py", ".md", ".txt", ".toml", ".js", ".ts", ".java"}:
+            if path.suffix in {".py", ".md", ".txt", ".toml", ".yaml", ".yml", ".json", ".js", ".jsx", ".cjs", ".mjs", ".ts", ".tsx", ".java"}:
                 paths.append(path)
     for path in sorted(paths):
         rel = path.relative_to(root_path).as_posix()

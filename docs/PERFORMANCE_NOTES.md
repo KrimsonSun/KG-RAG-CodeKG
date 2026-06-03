@@ -2,7 +2,7 @@
 
 This snapshot tracks local, offline performance for the VS Code repo-memory plugin path. It is meant to guide release-readiness decisions rather than replace a full benchmark suite.
 
-For competitor-grade workload results, see [COMPETITIVE_BENCHMARK.md](COMPETITIVE_BENCHMARK.md). For large open-source project results, see [LARGE_PROJECT_BENCHMARK.md](LARGE_PROJECT_BENCHMARK.md).
+For competitor-grade workload results, see [COMPETITIVE_BENCHMARK.md](COMPETITIVE_BENCHMARK.md). For large open-source project results, see [LARGE_PROJECT_BENCHMARK.md](LARGE_PROJECT_BENCHMARK.md). For structurally different repositories and token/memory footprint, see [STRUCTURAL_STRESS_BENCHMARK.md](STRUCTURAL_STRESS_BENCHMARK.md).
 
 ## Current Benchmark
 
@@ -25,6 +25,7 @@ Interpretation:
 - Warm incremental indexing is effectively instant for the current tested scale because unchanged files are detected through the manifest.
 - Flat vector chunk search is still the fastest raw query path, but it does not return typed nodes, file/symbol structure, or graph expansion.
 - KG query is heavier than flat chunks because it scores graph nodes and returns a subgraph, but it stays below 100ms on the official VS Code samples benchmark.
+- Benchmark output now includes approximate memory/token footprint: graph pickle size, agent export estimated tokens, and per-query payload estimated tokens.
 
 ## Optimizations Applied
 

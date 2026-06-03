@@ -21,9 +21,11 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from adaptive_kg.agent_export import export_agent_graph
 from adaptive_kg.api import KGService
 from adaptive_kg.baselines import FlatVectorChunkRetriever, KeywordChunkRetriever
 from adaptive_kg.encoder import HashingTextEncoder
+from adaptive_kg.graph import InMemoryKG
 
 
 DEFAULT_QUERIES = [
@@ -92,6 +94,7 @@ def benchmark_repo(root: Path, *, queries: list[str], top_k: int, hops: int, inc
         ))
         kg_timings = []
         kg_hits = []
+        kg_payload_tokens = []
         for query in queries:
             elapsed, result = _timed(lambda q=query: service.query(
                 q,
@@ -103,6 +106,10 @@ def benchmark_repo(root: Path, *, queries: list[str], top_k: int, hops: int, inc
             ))
             kg_timings.append(elapsed)
             kg_hits.append(_hit_summary(result["hits"]))
+            kg_payload_tokens.append(_estimated_json_tokens({
+                "hits": result["hits"],
+                "subgraph": result["subgraph"],
+            }))
 
         keyword_build = None
         keyword_timings = []
@@ -124,6 +131,8 @@ def benchmark_repo(root: Path, *, queries: list[str], top_k: int, hops: int, inc
                 flat_timings.append(elapsed)
                 flat_hits.append([hit.chunk.id for hit in hits])
 
+        memory_profile = _memory_profile(root, graph_path, kg_payload_tokens)
+
     return {
         "root": str(root),
         "stats": cold_result["stats"],
@@ -137,6 +146,7 @@ def benchmark_repo(root: Path, *, queries: list[str], top_k: int, hops: int, inc
         "keyword_query_s": _timing_summary(keyword_timings) if include_baselines else None,
         "flat_build_s": flat_build,
         "flat_query_s": _timing_summary(flat_timings) if include_baselines else None,
+        "memory_profile": memory_profile,
         "sample_hits": {
             "kg": kg_hits[:3],
             "keyword": keyword_hits[:3],
@@ -169,6 +179,40 @@ def _hit_summary(hits: list[dict]) -> list[str]:
     ]
 
 
+def _memory_profile(root: Path, graph_path: Path, query_payload_tokens: list[int]) -> dict:
+    graph = InMemoryKG.load(graph_path)
+    with tempfile.TemporaryDirectory(prefix="adaptive-kg-export-") as export_tmp:
+        export_dir = Path(export_tmp)
+        export_agent_graph(graph, root, export_dir)
+        export_bytes = _tree_size_bytes(export_dir)
+    graph_bytes = graph_path.stat().st_size if graph_path.exists() else 0
+    return {
+        "graph_pickle_bytes": graph_bytes,
+        "graph_pickle_mib": graph_bytes / (1024 * 1024),
+        "agent_export_bytes": export_bytes,
+        "agent_export_mib": export_bytes / (1024 * 1024),
+        "agent_export_est_tokens": _estimated_tokens_from_chars(export_bytes),
+        "query_payload_est_tokens": _timing_summary(query_payload_tokens),
+    }
+
+
+def _tree_size_bytes(root: Path) -> int:
+    total = 0
+    for path in root.rglob("*"):
+        if path.is_file():
+            total += path.stat().st_size
+    return total
+
+
+def _estimated_json_tokens(payload: object) -> int:
+    return _estimated_tokens_from_chars(len(json.dumps(payload, ensure_ascii=False)))
+
+
+def _estimated_tokens_from_chars(char_count: int) -> int:
+    # A coarse, model-agnostic approximation for English/code JSON payloads.
+    return max(1, round(char_count / 4))
+
+
 def _print_report(results: list[dict]) -> None:
     for result in results:
         stats = result["stats"]
@@ -198,6 +242,13 @@ def _print_report(results: list[dict]) -> None:
                 f"keyword={result['keyword_build_s']:.3f}s "
                 f"flat={result['flat_build_s']:.3f}s"
             )
+        memory = result["memory_profile"]
+        print(
+            "  memory/token footprint: "
+            f"graph={memory['graph_pickle_mib']:.2f}MiB "
+            f"export≈{memory['agent_export_est_tokens']} tokens "
+            f"query≈{memory['query_payload_est_tokens']['mean']:.0f} tokens"
+        )
         print("  sample KG hits:")
         for query, hits in zip(result["queries"][:3], result["sample_hits"]["kg"]):
             print(f"    {query!r}: {hits[:3]}")

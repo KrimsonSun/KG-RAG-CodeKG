@@ -71,7 +71,7 @@ def _node_record(node: KGNode) -> dict[str, Any]:
             "var_ema": node.memory.var_ema,
             "last_emotion": node.memory.last_emotion,
         },
-        "metadata": node.metadata,
+        "metadata": _public_metadata(node.metadata),
     }
 
 
@@ -91,8 +91,14 @@ def _edge_record(graph: InMemoryKG, edge: KGEdge) -> dict[str, Any]:
         "valid_from": edge.valid_from,
         "valid_to": edge.valid_to,
         "description": edge.description,
-        "metadata": edge.metadata,
+        "metadata": _public_metadata(edge.metadata),
     }
+
+
+def _public_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
+    """Hide internal cache/index fields from agent-readable exports."""
+
+    return {key: value for key, value in metadata.items() if not str(key).startswith("_")}
 
 
 def _write_jsonl(path: Path, records: list[dict[str, Any]]) -> None:
