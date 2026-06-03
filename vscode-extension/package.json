@@ -2,7 +2,7 @@
   "name": "adaptive-kg-rag",
   "displayName": "Adaptive KG-RAG Beta",
   "description": "Index a workspace into a lightweight code knowledge graph and query symbols from VS Code.",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "publisher": "adaptive-kg",
   "engines": {
     "vscode": "^1.85.0"
@@ -87,6 +87,21 @@
           "type": "string",
           "default": "python",
           "description": "Python executable used to run the adaptive_kg CLI."
+        },
+        "adaptiveKg.sourceRoot": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to the Adaptive KG source repo. Leave empty to use the current workspace when it contains src/adaptive_kg."
+        },
+        "adaptiveKg.language": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "en",
+            "zh-CN"
+          ],
+          "default": "auto",
+          "description": "Display language for Adaptive KG messages and sidebar."
         },
         "adaptiveKg.topK": {
           "type": "number",

@@ -7,6 +7,61 @@ const path = require("path");
 let output;
 let apiProcess = null;
 
+const I18N = {
+  en: {
+    openWorkspace: "Open a workspace folder before using Adaptive KG.",
+    commandFailed: "Adaptive KG command failed",
+    graphReady: "Graph ready",
+    noGraph: "No graph yet",
+    exportReady: "Export ready",
+    exportMissing: "Export missing",
+    mcpReady: "MCP configured",
+    mcpMissing: "MCP not configured",
+    nodes: "nodes",
+    edges: "edges",
+    pendingUpdates: "Pending updates",
+    sidebarSubtitle: "Repo memory for coding agents. Index a workspace, inspect graph health, then let Codex use MCP tools.",
+    indexWorkspace: "Index Workspace",
+    queryWorkspace: "Query Workspace Graph",
+    openExplorer: "Open Graph Explorer",
+    showStatus: "Show Graph Status",
+    enableMcp: "Enable Codex MCP",
+    openProtocol: "Open Agent Protocol",
+    reviewUpdates: "Review Pending Updates",
+    nodeTypes: "Node types",
+    noTypes: "Index the workspace to populate graph types.",
+    noWorkspace: "Open a workspace folder to use Adaptive KG.",
+    mcpEnabled: "Adaptive KG Codex MCP enabled. Restart Codex to load the tool.",
+    mcpWriteFailed: "Could not write Codex MCP config"
+  },
+  "zh-CN": {
+    openWorkspace: "请先打开一个工作区文件夹再使用 Adaptive KG。",
+    commandFailed: "Adaptive KG 命令执行失败",
+    graphReady: "图已就绪",
+    noGraph: "尚未建图",
+    exportReady: "导出已就绪",
+    exportMissing: "导出缺失",
+    mcpReady: "MCP 已配置",
+    mcpMissing: "MCP 未配置",
+    nodes: "节点",
+    edges: "边",
+    pendingUpdates: "待处理更新",
+    sidebarSubtitle: "面向编码 Agent 的仓库记忆。先为工作区建图，检查图状态，再让 Codex 通过 MCP 使用它。",
+    indexWorkspace: "索引工作区",
+    queryWorkspace: "查询工作区图",
+    openExplorer: "打开图浏览器",
+    showStatus: "显示图状态",
+    enableMcp: "启用 Codex MCP",
+    openProtocol: "打开 Agent 协议",
+    reviewUpdates: "查看待处理更新",
+    nodeTypes: "节点类型",
+    noTypes: "索引工作区后会显示图类型。",
+    noWorkspace: "打开一个工作区文件夹后即可使用 Adaptive KG。",
+    mcpEnabled: "Adaptive KG Codex MCP 已启用。请重启 Codex 以加载工具。",
+    mcpWriteFailed: "无法写入 Codex MCP 配置"
+  }
+};
+
 function activate(context) {
   output = vscode.window.createOutputChannel("Adaptive KG-RAG");
   context.subscriptions.push(output);
@@ -53,7 +108,8 @@ class AdaptiveKGSidebarProvider {
         root: workspace.fsPath
       }) || await runCodeCli(["status", workspace.fsPath, "--json"]);
     }
-    this.view.webview.html = renderSidebarHtml(status, Boolean(workspace));
+    const mcpStatus = workspace ? readCodexMcpStatus(workspace.fsPath) : { configured: false };
+    this.view.webview.html = renderSidebarHtml(status, Boolean(workspace), mcpStatus);
   }
 }
 
@@ -135,6 +191,8 @@ async function queryWorkspace() {
 }
 
 async function startApiServer() {
+  const workspace = pickWorkspace();
+  if (!workspace) return;
   if (apiProcess) {
     vscode.window.showInformationMessage("Adaptive KG API is already running.");
     return;
@@ -143,15 +201,11 @@ async function startApiServer() {
   const pythonPath = config.get("pythonPath", "python");
   const host = config.get("apiHost", "127.0.0.1");
   const port = config.get("apiPort", 8765);
-  const repoRoot = path.resolve(__dirname, "..");
-  const env = {
-    ...process.env,
-    PYTHONPATH: path.join(repoRoot, "src")
-  };
+  const runtime = resolvePythonRuntime(workspace.fsPath);
   apiProcess = cp.spawn(
     pythonPath,
     ["-m", "adaptive_kg.coding.cli", "serve", "--host", host, "--port", String(port)],
-    { cwd: repoRoot, env }
+    { cwd: runtime.cwd, env: runtime.env }
   );
   contextDisposeProcess(apiProcess);
   apiProcess.stdout.on("data", (chunk) => output.append(chunk.toString()));
@@ -166,12 +220,19 @@ async function startApiServer() {
 async function enableCodexMcp() {
   const workspace = pickWorkspace();
   if (!workspace) return;
+  const config = vscode.workspace.getConfiguration("adaptiveKg");
+  const pythonPath = config.get("pythonPath", "python");
+  const runtime = resolvePythonRuntime(workspace.fsPath);
+  const pythonPathEnv = runtime.sourceRoot === workspace.fsPath
+    ? "src"
+    : path.join(runtime.sourceRoot, "src");
   const codexDir = path.join(workspace.fsPath, ".codex");
   const configPath = path.join(codexDir, "config.toml");
   const section = [
     "[mcp_servers.adaptive_kg]",
-    'command = "adaptive-kg-mcp"',
-    'args = ["--root", "."]',
+    `command = ${tomlString(pythonPath)}`,
+    'args = ["-m", "adaptive_kg.coding.mcp", "--root", "."]',
+    `env = { PYTHONPATH = ${tomlString(pythonPathEnv)} }`,
     "startup_timeout_sec = 10",
     "tool_timeout_sec = 60",
     "enabled = true",
@@ -186,11 +247,12 @@ async function enableCodexMcp() {
     const next = upsertTomlSection(existing, "mcp_servers.adaptive_kg", section);
     fs.writeFileSync(configPath, next, "utf8");
     output.appendLine(`Wrote Codex MCP config: ${configPath}`);
+    output.appendLine(`Adaptive KG MCP PYTHONPATH=${pythonPathEnv}`);
     output.appendLine("Adaptive KG MCP uses the host agent session; no model API key is required.");
     output.show(true);
-    vscode.window.showInformationMessage("Adaptive KG Codex MCP enabled. Restart Codex to load the tool.");
+    vscode.window.showInformationMessage(t("mcpEnabled"));
   } catch (error) {
-    vscode.window.showErrorMessage(`Could not write Codex MCP config: ${error.message}`);
+    vscode.window.showErrorMessage(`${t("mcpWriteFailed")}: ${error.message}`);
   }
 }
 
@@ -356,13 +418,12 @@ async function runCodeCli(extraArgs) {
 function runPython(args, options) {
   const config = vscode.workspace.getConfiguration("adaptiveKg");
   const pythonPath = config.get("pythonPath", "python");
-  const repoRoot = path.resolve(__dirname, "..");
-  const env = {
-    ...process.env,
-    PYTHONPATH: path.join(repoRoot, "src")
-  };
+  const workspace = pickWorkspace({ silent: true });
+  const runtime = resolvePythonRuntime(workspace?.fsPath);
 
   output.appendLine(`\n$ ${pythonPath} ${args.join(" ")}`);
+  output.appendLine(`cwd=${runtime.cwd}`);
+  output.appendLine(`PYTHONPATH=${runtime.env.PYTHONPATH || ""}`);
   output.show(true);
 
   return new Promise((resolve) => {
@@ -370,15 +431,15 @@ function runPython(args, options) {
       pythonPath,
       args,
       {
-        cwd: repoRoot,
-        env,
+        cwd: runtime.cwd,
+        env: runtime.env,
         maxBuffer: 20 * 1024 * 1024
       },
       (error, stdout, stderr) => {
         if (stderr) output.append(stderr);
         if (stdout && !options.parseJson) output.append(stdout);
         if (error) {
-          vscode.window.showErrorMessage(`Adaptive KG command failed: ${error.message}`);
+          vscode.window.showErrorMessage(`${t("commandFailed")}: ${error.message}`);
           resolve(null);
           return;
         }
@@ -721,7 +782,8 @@ function renderGraphExplorerHtml(nodes, edges) {
 </html>`;
 }
 
-function renderSidebarHtml(status, hasWorkspace) {
+function renderSidebarHtml(status, hasWorkspace, mcpStatus) {
+  const L = I18N[getLanguage()];
   const summary = status?.summary || {};
   const nodeTypes = summary.node_types || {};
   const typeRows = Object.entries(nodeTypes)
@@ -731,8 +793,9 @@ function renderSidebarHtml(status, hasWorkspace) {
     .join("");
   const graphReady = Boolean(status?.graph_exists);
   const exportReady = Boolean(status?.agent_export_exists);
+  const mcpReady = Boolean(mcpStatus?.configured);
   return `<!doctype html>
-<html lang="en">
+<html lang="${getLanguage()}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -828,33 +891,34 @@ function renderSidebarHtml(status, hasWorkspace) {
 </head>
 <body>
   <h2>Adaptive KG</h2>
-  <div class="muted">Repo memory for coding agents. Index a workspace, inspect graph health, then let Codex use MCP tools.</div>
+  <div class="muted">${escapeHtml(L.sidebarSubtitle)}</div>
   ${hasWorkspace ? `
     <div class="card">
-      <span class="pill ${graphReady ? "ready" : ""}">${graphReady ? "Graph ready" : "No graph yet"}</span>
-      <span class="pill ${exportReady ? "ready" : ""}">${exportReady ? "Export ready" : "Export missing"}</span>
+      <span class="pill ${graphReady ? "ready" : ""}">${graphReady ? escapeHtml(L.graphReady) : escapeHtml(L.noGraph)}</span>
+      <span class="pill ${exportReady ? "ready" : ""}">${exportReady ? escapeHtml(L.exportReady) : escapeHtml(L.exportMissing)}</span>
+      <span class="pill ${mcpReady ? "ready" : ""}" title="${escapeHtml(mcpStatus?.configPath || "")}">${mcpReady ? escapeHtml(L.mcpReady) : escapeHtml(L.mcpMissing)}</span>
       <div class="metric">
-        <div><strong>${summary.nodes ?? 0}</strong><span class="muted">nodes</span></div>
-        <div><strong>${summary.edges ?? 0}</strong><span class="muted">edges</span></div>
+        <div><strong>${summary.nodes ?? 0}</strong><span class="muted">${escapeHtml(L.nodes)}</span></div>
+        <div><strong>${summary.edges ?? 0}</strong><span class="muted">${escapeHtml(L.edges)}</span></div>
       </div>
-      <div class="muted" style="margin-top:10px;">Pending updates: ${status?.pending_updates ?? 0}</div>
+      <div class="muted" style="margin-top:10px;">${escapeHtml(L.pendingUpdates)}: ${status?.pending_updates ?? 0}</div>
     </div>
     <div class="card">
-      <button class="primary" data-command="adaptiveKg.indexWorkspace" data-refresh="true">Index Workspace</button>
-      <button data-command="adaptiveKg.queryWorkspace">Query Workspace Graph</button>
-      <button data-command="adaptiveKg.openGraphExplorer">Open Graph Explorer</button>
-      <button data-command="adaptiveKg.showGraphStatus" data-refresh="true">Show Graph Status</button>
-      <button data-command="adaptiveKg.enableCodexMcp">Enable Codex MCP</button>
-      <button data-command="adaptiveKg.openAgentProtocol">Open Agent Protocol</button>
-      <button data-command="adaptiveKg.reviewPendingUpdates" data-refresh="true">Review Pending Updates</button>
+      <button class="primary" data-command="adaptiveKg.indexWorkspace" data-refresh="true">${escapeHtml(L.indexWorkspace)}</button>
+      <button data-command="adaptiveKg.queryWorkspace">${escapeHtml(L.queryWorkspace)}</button>
+      <button data-command="adaptiveKg.openGraphExplorer">${escapeHtml(L.openExplorer)}</button>
+      <button data-command="adaptiveKg.showGraphStatus" data-refresh="true">${escapeHtml(L.showStatus)}</button>
+      <button data-command="adaptiveKg.enableCodexMcp" data-refresh="true">${escapeHtml(L.enableMcp)}</button>
+      <button data-command="adaptiveKg.openAgentProtocol">${escapeHtml(L.openProtocol)}</button>
+      <button data-command="adaptiveKg.reviewPendingUpdates" data-refresh="true">${escapeHtml(L.reviewUpdates)}</button>
     </div>
     <div class="card">
-      <div class="muted" style="margin-bottom:6px;">Node types</div>
-      ${typeRows || '<div class="muted">Index the workspace to populate graph types.</div>'}
+      <div class="muted" style="margin-bottom:6px;">${escapeHtml(L.nodeTypes)}</div>
+      ${typeRows || `<div class="muted">${escapeHtml(L.noTypes)}</div>`}
     </div>
   ` : `
     <div class="card">
-      <div class="muted">Open a workspace folder to use Adaptive KG.</div>
+      <div class="muted">${escapeHtml(L.noWorkspace)}</div>
     </div>
   `}
   <script>
@@ -882,6 +946,59 @@ function escapeHtml(value) {
   }[char]));
 }
 
+function t(key) {
+  return I18N[getLanguage()][key] || I18N.en[key] || key;
+}
+
+function getLanguage() {
+  const configured = vscode.workspace.getConfiguration("adaptiveKg").get("language", "auto");
+  if (configured && configured !== "auto") {
+    return configured;
+  }
+  const vscodeLanguage = String(vscode.env.language || "").toLowerCase();
+  return vscodeLanguage.startsWith("zh") ? "zh-CN" : "en";
+}
+
+function readCodexMcpStatus(workspaceRoot) {
+  const configPath = path.join(workspaceRoot, ".codex", "config.toml");
+  if (!fs.existsSync(configPath)) {
+    return { configured: false, configPath };
+  }
+  const text = fs.readFileSync(configPath, "utf8");
+  const configured = /\[mcp_servers\.adaptive_kg\]/.test(text) &&
+    !/\[mcp_servers\.adaptive_kg\][\s\S]*?enabled\s*=\s*false/.test(text);
+  return { configured, configPath };
+}
+
+function resolvePythonRuntime(workspaceRoot) {
+  const config = vscode.workspace.getConfiguration("adaptiveKg");
+  const configuredRoot = String(config.get("sourceRoot", "") || "").trim();
+  const candidates = [
+    configuredRoot,
+    workspaceRoot,
+    path.resolve(__dirname, "..")
+  ].filter(Boolean).map((item) => path.resolve(item));
+  const sourceRoot = candidates.find((candidate) => {
+    return fs.existsSync(path.join(candidate, "src", "adaptive_kg"));
+  }) || candidates[candidates.length - 1];
+  const pythonPath = path.join(sourceRoot, "src");
+  const existingPythonPath = process.env.PYTHONPATH || "";
+  return {
+    sourceRoot,
+    cwd: sourceRoot,
+    env: {
+      ...process.env,
+      PYTHONPATH: existingPythonPath
+        ? `${pythonPath}${path.delimiter}${existingPythonPath}`
+        : pythonPath
+    }
+  };
+}
+
+function tomlString(value) {
+  return `"${String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
 function contextDisposeProcess(proc) {
   if (!proc) return;
   proc.once("exit", () => {});
@@ -891,7 +1008,7 @@ function pickWorkspace(options = {}) {
   const folders = vscode.workspace.workspaceFolders;
   if (!folders || folders.length === 0) {
     if (!options.silent) {
-      vscode.window.showWarningMessage("Open a workspace folder before using Adaptive KG.");
+      vscode.window.showWarningMessage(t("openWorkspace"));
     }
     return null;
   }
