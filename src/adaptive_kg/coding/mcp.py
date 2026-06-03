@@ -94,6 +94,7 @@ class AdaptiveKGMCPServer:
             ensure_indexed=bool(args.get("ensure_indexed", True)),
             max_subgraph_nodes=int(args.get("max_subgraph_nodes", 80)),
             max_subgraph_edges=int(args.get("max_subgraph_edges", 160)),
+            max_payload_tokens=int(args.get("max_payload_tokens", 12000)),
         )
 
     def _tool_delete_path(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -229,6 +230,11 @@ def _tool_schemas() -> list[dict[str, Any]]:
                         "type": "integer",
                         "default": 160,
                         "description": "Maximum graph edges returned in the response payload.",
+                    },
+                    "max_payload_tokens": {
+                        "type": "integer",
+                        "default": 12000,
+                        "description": "Approximate JSON token budget for hits and returned graph context.",
                     },
                     "node_types": {"type": "array", "items": {"type": "string"}},
                     "ensure_indexed": {"type": "boolean", "default": True},

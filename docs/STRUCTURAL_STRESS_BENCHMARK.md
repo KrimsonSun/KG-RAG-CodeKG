@@ -51,21 +51,25 @@ Full baseline was run for React, Kubernetes, and Rails. Elasticsearch is intenti
 
 ## Fixes Applied After This Run
 
-- API, HTTP, MCP, and CLI query paths now default to `80` returned subgraph nodes and `160` returned edges.
+- API, HTTP, MCP, and CLI query paths now default to an approximate `12k` JSON-token response budget, with `80` returned subgraph nodes and `160` returned edges as secondary safety rails.
 - Query payloads now truncate long node descriptions and metadata fields before returning them to agents.
+- Query hits and returned subgraph context are packed against the same budget, so top hits cannot silently exceed the budget while the subgraph is trimmed.
 - Agent-readable `nodes.jsonl` / `edges.jsonl` export now hides internal lexical-index metadata and truncates long descriptions/metadata fields.
 - File-node descriptions now cap previews by character count, so one-line generated JSON/OpenAPI files no longer dominate graph storage or response payloads.
+- Query stopword filtering reduces large-repo lexical prefilter noise. On Django, KG query mean improved from roughly `0.25s` to `0.14s`, and median improved from roughly `0.31s` to `0.055s`.
 
 Kubernetes spot-check after this fix:
 
 | Repo | KG Query | Pickle Size | Export Tokens | Query Tokens |
 | --- | ---: | ---: | ---: | ---: |
 | `kubernetes/kubernetes` | 0.020s | 60.9 MiB | 4.79M | 5.0k avg / 6.0k max |
+| `kubernetes/kubernetes` at `4k` budget | 0.013s | 60.9 MiB | 4.79M | 3.7k avg / 3.8k max |
 
 ## Recommended Fixes
 
 - Add language extractors for Go and Ruby before treating Kubernetes/Rails numbers as meaningful code understanding benchmarks.
 - Add graph sharding by path/package/module and export only relevant shards for an agent request.
-- Add tokenizer-aware response packing on top of the current structural/text-field budgets.
+- Replace the coarse `chars / 4` estimate with tokenizer-aware response packing when a provider tokenizer is available.
 - Add file/node caps and warnings in the VS Code sidebar when a repo crosses thresholds such as 50k nodes, 500k edges, or 100M export-token estimate.
 - For Java monorepos, reduce edge fanout and consider indexing only production code by default, with tests/docs opt-in.
+- Improve lexical-index candidate ranking by token frequency to reduce tail latency on Python-heavy repos such as Django.

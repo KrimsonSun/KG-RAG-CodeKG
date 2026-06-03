@@ -10,6 +10,26 @@ from .graph import InMemoryKG, KGNode, Subgraph
 
 LEXICAL_TOKENS_META = "_lexical_tokens"
 LEXICAL_INDEX_META = "_lexical_index"
+QUERY_STOPWORDS = {
+    "a",
+    "an",
+    "and",
+    "are",
+    "for",
+    "how",
+    "in",
+    "is",
+    "of",
+    "or",
+    "the",
+    "to",
+    "what",
+    "when",
+    "where",
+    "which",
+    "who",
+    "with",
+}
 
 
 @dataclass
@@ -35,7 +55,7 @@ class GraphRetriever:
             node for node in self.graph.nodes.values()
             if node_types is None or node.type in node_types
         ]
-        query_tokens = expanded_code_tokens(query)
+        query_tokens = _query_tokens(query)
         token_cache: dict[tuple[str, str], set[str]] = {}
         if self.lexical_prefilter is not None and len(candidates) > self.lexical_prefilter:
             indexed_candidates = self._indexed_candidates(query_tokens, node_types=node_types)
@@ -96,6 +116,12 @@ def _lexical_bonus(query_tokens: set[str], text_tokens: set[str]) -> float:
     if not query_tokens:
         return 0.0
     return len(query_tokens & text_tokens) / len(query_tokens)
+
+
+def _query_tokens(query: str) -> set[str]:
+    tokens = expanded_code_tokens(query)
+    filtered = {token for token in tokens if token not in QUERY_STOPWORDS}
+    return filtered or tokens
 
 
 def _prefilter_nodes(

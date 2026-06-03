@@ -25,6 +25,7 @@ DEFAULT_GRAPH_DIR = ".adaptive_kg"
 DEFAULT_GRAPH_NAME = "graph.pkl"
 DEFAULT_MAX_SUBGRAPH_NODES = 80
 DEFAULT_MAX_SUBGRAPH_EDGES = 160
+DEFAULT_MAX_PAYLOAD_TOKENS = 12_000
 DEFAULT_PAYLOAD_DESCRIPTION_CHARS = 1_600
 DEFAULT_PAYLOAD_METADATA_CHARS = 600
 
@@ -78,6 +79,7 @@ class KGService:
         ensure_indexed: bool = True,
         max_subgraph_nodes: int = DEFAULT_MAX_SUBGRAPH_NODES,
         max_subgraph_edges: int = DEFAULT_MAX_SUBGRAPH_EDGES,
+        max_payload_tokens: int = DEFAULT_MAX_PAYLOAD_TOKENS,
     ) -> dict[str, Any]:
         if not query.strip():
             raise ValueError("query is required")
@@ -100,22 +102,42 @@ class KGService:
             retained,
             seed_scores={hit.node.id: hit.score for hit in hits},
         )
-        subgraph_edges = _limit_edges(subgraph.edges, max_edges=max_subgraph_edges)
+        hit_payloads = _fit_hit_payloads_to_budget(
+            [_hit_payload(rank, hit) for rank, hit in enumerate(hits, start=1)],
+            max_payload_tokens=max_payload_tokens,
+        )
+        packed = _pack_query_payload(
+            graph,
+            hit_payloads=hit_payloads,
+            nodes=subgraph.nodes,
+            edges=subgraph.edges,
+            expanded_node_count=len(expanded),
+            max_nodes=max_subgraph_nodes,
+            max_edges=max_subgraph_edges,
+            max_payload_tokens=max_payload_tokens,
+        )
         return {
             "query": query,
             "graph_path": str(graph_file),
-            "hits": [_hit_payload(rank, hit) for rank, hit in enumerate(hits, start=1)],
+            "hits": hit_payloads,
             "subgraph": {
-                "nodes": [_node_payload(node) for node in subgraph.nodes],
-                "edges": [_edge_payload(graph, edge) for edge in subgraph_edges],
-                "node_count": len(subgraph.nodes),
-                "edge_count": len(subgraph_edges),
+                "nodes": packed["nodes"],
+                "edges": packed["edges"],
+                "node_count": len(packed["nodes"]),
+                "edge_count": len(packed["edges"]),
                 "expanded_node_count": len(expanded),
                 "expanded_edge_count": len(subgraph.edges),
-                "truncated": len(subgraph.nodes) < len(expanded) or len(subgraph_edges) < len(subgraph.edges),
+                "truncated": packed["truncated"],
                 "limits": {
                     "max_subgraph_nodes": max_subgraph_nodes,
                     "max_subgraph_edges": max_subgraph_edges,
+                    "max_payload_tokens": max_payload_tokens,
+                },
+                "budget": {
+                    "estimated_tokens": packed["estimated_tokens"],
+                    "max_payload_tokens": max_payload_tokens,
+                    "skipped_nodes": packed["skipped_nodes"],
+                    "skipped_edges": packed["skipped_edges"],
                 },
             },
         }
@@ -277,6 +299,7 @@ def make_handler(service: KGService) -> type[BaseHTTPRequestHandler]:
                         ensure_indexed=bool(payload.get("ensure_indexed", True)),
                         max_subgraph_nodes=int(payload.get("max_subgraph_nodes", DEFAULT_MAX_SUBGRAPH_NODES)),
                         max_subgraph_edges=int(payload.get("max_subgraph_edges", DEFAULT_MAX_SUBGRAPH_EDGES)),
+                        max_payload_tokens=int(payload.get("max_payload_tokens", DEFAULT_MAX_PAYLOAD_TOKENS)),
                     )
                 elif parsed.path == "/v1/delete_path":
                     result = service.delete_path(
@@ -408,10 +431,88 @@ def _node_sort_key(graph: InMemoryKG, node_id: str) -> tuple[str, str, str]:
     )
 
 
-def _limit_edges(edges: list[KGEdge], *, max_edges: int) -> list[KGEdge]:
-    if max_edges <= 0:
-        return []
-    return edges[:max_edges]
+def _pack_query_payload(
+    graph: InMemoryKG,
+    *,
+    hit_payloads: list[dict[str, Any]],
+    nodes: list[KGNode],
+    edges: list[KGEdge],
+    expanded_node_count: int,
+    max_nodes: int,
+    max_edges: int,
+    max_payload_tokens: int,
+) -> dict[str, Any]:
+    token_budget = max(1, max_payload_tokens)
+    base_tokens = _estimated_json_tokens({"hits": hit_payloads, "subgraph": {"nodes": [], "edges": []}})
+    remaining = max(0, token_budget - base_tokens)
+
+    packed_nodes: list[dict[str, Any]] = []
+    packed_node_ids: set[str] = set()
+    skipped_nodes = 0
+    for node in nodes:
+        if max_nodes >= 0 and len(packed_nodes) >= max_nodes:
+            skipped_nodes += 1
+            continue
+        payload = _node_payload(node)
+        cost = _estimated_json_tokens(payload)
+        if packed_nodes and cost > remaining:
+            skipped_nodes += 1
+            continue
+        packed_nodes.append(payload)
+        packed_node_ids.add(node.id)
+        remaining = max(0, remaining - cost)
+
+    packed_edges: list[dict[str, Any]] = []
+    skipped_edges = 0
+    for edge in edges:
+        if edge.src not in packed_node_ids or edge.dst not in packed_node_ids:
+            skipped_edges += 1
+            continue
+        if max_edges >= 0 and len(packed_edges) >= max_edges:
+            skipped_edges += 1
+            continue
+        payload = _edge_payload(graph, edge)
+        cost = _estimated_json_tokens(payload)
+        if packed_edges and cost > remaining:
+            skipped_edges += 1
+            continue
+        packed_edges.append(payload)
+        remaining = max(0, remaining - cost)
+
+    estimated_tokens = _estimated_json_tokens({
+        "hits": hit_payloads,
+        "subgraph": {"nodes": packed_nodes, "edges": packed_edges},
+    })
+    return {
+        "nodes": packed_nodes,
+        "edges": packed_edges,
+        "estimated_tokens": estimated_tokens,
+        "skipped_nodes": skipped_nodes,
+        "skipped_edges": skipped_edges,
+        "truncated": skipped_nodes > 0 or skipped_edges > 0 or len(packed_nodes) < expanded_node_count,
+    }
+
+
+def _fit_hit_payloads_to_budget(hit_payloads: list[dict[str, Any]], *, max_payload_tokens: int) -> list[dict[str, Any]]:
+    hit_budget = max(1, max_payload_tokens // 3)
+    if _estimated_json_tokens({"hits": hit_payloads}) <= hit_budget:
+        return hit_payloads
+    compact = [_compact_hit_payload(payload, description_chars=320, keep_metadata=True) for payload in hit_payloads]
+    if _estimated_json_tokens({"hits": compact}) <= hit_budget:
+        return compact
+    return [_compact_hit_payload(payload, description_chars=120, keep_metadata=False) for payload in hit_payloads]
+
+
+def _compact_hit_payload(payload: dict[str, Any], *, description_chars: int, keep_metadata: bool) -> dict[str, Any]:
+    compact = dict(payload)
+    compact["description"] = _trim_text(str(compact.get("description") or ""), description_chars)
+    if not keep_metadata:
+        compact["metadata"] = {}
+    return compact
+
+
+def _estimated_json_tokens(payload: object) -> int:
+    return max(1, round(len(json.dumps(payload, ensure_ascii=False, separators=(",", ":"))) / 4))
 
 
 def _hit_payload(rank: int, hit: RetrievalHit) -> dict[str, Any]:

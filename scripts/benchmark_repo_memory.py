@@ -45,6 +45,7 @@ def main() -> int:
     parser.add_argument("--hops", type=int, default=1)
     parser.add_argument("--max-subgraph-nodes", type=int, default=80)
     parser.add_argument("--max-subgraph-edges", type=int, default=160)
+    parser.add_argument("--max-payload-tokens", type=int, default=12000)
     parser.add_argument("--json", action="store_true", help="Emit JSON only")
     parser.add_argument("--out", type=Path, help="Optional path to write the JSON benchmark payload")
     parser.add_argument("--skip-baselines", action="store_true", help="Only benchmark Adaptive KG; skip keyword and flat-vector baselines")
@@ -63,6 +64,7 @@ def main() -> int:
             hops=args.hops,
             max_subgraph_nodes=args.max_subgraph_nodes,
             max_subgraph_edges=args.max_subgraph_edges,
+            max_payload_tokens=args.max_payload_tokens,
             include_baselines=not args.skip_baselines,
         )
         for root in args.roots
@@ -88,6 +90,7 @@ def benchmark_repo(
     hops: int,
     max_subgraph_nodes: int = 80,
     max_subgraph_edges: int = 160,
+    max_payload_tokens: int = 12000,
     include_baselines: bool = True,
 ) -> dict:
     service = KGService()
@@ -118,6 +121,7 @@ def benchmark_repo(
                 ensure_indexed=False,
                 max_subgraph_nodes=max_subgraph_nodes,
                 max_subgraph_edges=max_subgraph_edges,
+                max_payload_tokens=max_payload_tokens,
             ))
             kg_timings.append(elapsed)
             kg_hits.append(_hit_summary(result["hits"]))

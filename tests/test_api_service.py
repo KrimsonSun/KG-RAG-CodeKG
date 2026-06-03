@@ -39,10 +39,9 @@ def useful_search(query):
     assert limited["subgraph"]["edge_count"] == 0
     assert limited["subgraph"]["expanded_node_count"] >= limited["subgraph"]["node_count"]
     assert limited["subgraph"]["truncated"] is True
-    assert limited["subgraph"]["limits"] == {
-        "max_subgraph_nodes": 1,
-        "max_subgraph_edges": 0,
-    }
+    assert limited["subgraph"]["limits"]["max_subgraph_nodes"] == 1
+    assert limited["subgraph"]["limits"]["max_subgraph_edges"] == 0
+    assert limited["subgraph"]["limits"]["max_payload_tokens"] == 12000
 
     deleted = service.delete_path("app.py", root=tmp_path)
     assert deleted["removed_nodes"] >= 1
@@ -119,6 +118,25 @@ def test_query_payload_truncates_long_file_descriptions(tmp_path: Path) -> None:
     assert schema_payloads
     assert all(len(payload["description"]) < 2_000 for payload in schema_payloads)
     assert any("...[truncated]" in payload["description"] for payload in schema_payloads)
+
+
+def test_query_payload_budget_packs_context_by_estimated_tokens(tmp_path: Path) -> None:
+    for index in range(12):
+        (tmp_path / f"config_{index}.json").write_text(
+            '{"configuration": "' + ("x" * 5_000) + '"}\n',
+            encoding="utf-8",
+        )
+    service = KGService()
+    service.index_workspace(tmp_path)
+
+    result = service.query("configuration", root=tmp_path, top_k=8, max_payload_tokens=2500)
+
+    budget = result["subgraph"]["budget"]
+    assert result["subgraph"]["truncated"] is True
+    assert result["subgraph"]["node_count"] < result["subgraph"]["expanded_node_count"]
+    assert budget["estimated_tokens"] <= 3000
+    assert budget["skipped_nodes"] > 0
+    assert result["subgraph"]["limits"]["max_payload_tokens"] == 2500
 
 
 def _post_json(url: str, payload: dict) -> dict:

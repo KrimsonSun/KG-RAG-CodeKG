@@ -26,7 +26,7 @@ Interpretation:
 - Flat vector chunk search is still the fastest raw query path, but it does not return typed nodes, file/symbol structure, or graph expansion.
 - KG query is heavier than flat chunks because it scores graph nodes and returns a subgraph, but it stays below 100ms on the official VS Code samples benchmark.
 - Benchmark output now includes approximate memory/token footprint: graph pickle size, agent export estimated tokens, and per-query payload estimated tokens.
-- Query responses now have default payload budgets (`80` subgraph nodes, `160` edges, truncated text fields). Agents can raise these limits, but the default path avoids accidentally returning huge YAML/JSON/OpenAPI payloads.
+- Query responses now default to an approximate `12k` JSON-token budget, with `80` subgraph nodes and `160` edges as secondary safety rails. Agents can raise or lower the budget per request.
 
 ## Optimizations Applied
 
@@ -37,7 +37,10 @@ Interpretation:
 - Graph retrieval caches per-query node token sets so lexical prefiltering and final scoring do not tokenize the same fields repeatedly.
 - Agent/API payloads hide internal lexical-index metadata and truncate long descriptions/metadata strings.
 - File-node descriptions cap previews by character count, so one-line generated JSON files cannot dominate graph storage or query payloads.
-- MCP/HTTP/CLI query surfaces expose `max_subgraph_nodes` and `max_subgraph_edges` controls for agent-specific context budgets.
+- MCP/HTTP/CLI query surfaces expose `max_payload_tokens`, `max_subgraph_nodes`, and `max_subgraph_edges` controls for agent-specific context budgets.
+- Query hits and returned subgraphs are packed against the same estimated-token budget, so top hits cannot silently exceed the context budget while the subgraph is trimmed.
+- The graph now stores an adjacency index for faster local expansion and induced-subgraph construction.
+- Query stopwords such as `where`, `is`, and `are` are filtered before lexical prefiltering. On the Django stress query set, this reduced KG query mean from roughly `0.25s` to `0.14s` and median from roughly `0.31s` to `0.055s`.
 
 ## Next Optimization Targets
 
@@ -46,4 +49,4 @@ Interpretation:
 - Run indexing in the VS Code extension as a background job with progress events, so cold index never blocks sidebar interaction.
 - Add a graph-size guardrail for huge monorepos: limit default indexed extensions, surface ignored directories, and let users opt in to expensive paths.
 - Virtualize the Graph Explorer webview if node counts grow past a few thousand, otherwise canvas/sidebar rendering can become the next bottleneck.
-- Add a true estimated-token hard cap for query output; current limits are structural/text-field budgets, not tokenizer-aware packing.
+- Improve lexical-index candidate ranking by token frequency to reduce large-repo query tail latency. Django still had a `0.49s` max query despite the mean/median improvement.

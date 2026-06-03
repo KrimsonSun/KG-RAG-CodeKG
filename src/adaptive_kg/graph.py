@@ -60,6 +60,7 @@ class InMemoryKG:
         self.edges: dict[str, KGEdge] = {}
         self.external_index: dict[str, str] = {}
         self.edge_index: dict[tuple[str, str, str], str] = {}
+        self.adjacency_index: dict[str, set[str]] = {}
         self.metadata: dict = {}
 
     def add_node(
@@ -160,11 +161,9 @@ class InMemoryKG:
         metadata: dict | None = None,
     ) -> KGEdge:
         if not hasattr(self, "edge_index"):
-            self.edge_index = {
-                (edge.src, edge.dst, edge.type): edge.id
-                for edge in self.edges.values()
-                if edge.valid_to is None
-            }
+            self._rebuild_indexes()
+        if not hasattr(self, "adjacency_index"):
+            self._rebuild_indexes()
         key = (src, dst, type)
         existing_id = self.edge_index.get(key)
         if existing_id is not None and existing_id in self.edges:
@@ -187,6 +186,7 @@ class InMemoryKG:
         )
         self.edges[edge.id] = edge
         self.edge_index[key] = edge.id
+        self._index_edge_adjacency(edge)
         return edge
 
     def remove_edge(self, edge_id: str) -> bool:
@@ -196,6 +196,7 @@ class InMemoryKG:
         key = (edge.src, edge.dst, edge.type)
         if self.edge_index.get(key) == edge_id:
             self.edge_index.pop(key, None)
+        self._remove_edge_adjacency(edge)
         return True
 
     def remove_edges_by_metadata(self, key: str, value: object) -> int:
@@ -213,13 +214,15 @@ class InMemoryKG:
         seen = set(frontier)
         for _ in range(hops):
             next_frontier: set[str] = set()
-            for edge in self.edges.values():
-                if edge.valid_to is not None:
-                    continue
-                if edge.src in frontier and edge.dst not in seen:
-                    next_frontier.add(edge.dst)
-                if edge.dst in frontier and edge.src not in seen:
-                    next_frontier.add(edge.src)
+            for node_id in frontier:
+                for edge_id in self.adjacency_index.get(node_id, set()):
+                    edge = self.edges.get(edge_id)
+                    if edge is None or edge.valid_to is not None:
+                        continue
+                    if edge.src == node_id and edge.dst not in seen:
+                        next_frontier.add(edge.dst)
+                    if edge.dst == node_id and edge.src not in seen:
+                        next_frontier.add(edge.src)
             seen.update(next_frontier)
             frontier = next_frontier
             if not frontier:
@@ -228,10 +231,14 @@ class InMemoryKG:
 
     def induced_subgraph(self, node_ids: Iterable[str], seed_scores: dict[str, float] | None = None) -> Subgraph:
         ids = set(node_ids)
-        edges = [
-            edge for edge in self.edges.values()
-            if edge.src in ids and edge.dst in ids and edge.valid_to is None
-        ]
+        edge_ids: set[str] = set()
+        for node_id in ids:
+            edge_ids.update(self.adjacency_index.get(node_id, set()))
+        edges = []
+        for edge_id in edge_ids:
+            edge = self.edges.get(edge_id)
+            if edge is not None and edge.src in ids and edge.dst in ids and edge.valid_to is None:
+                edges.append(edge)
         nodes = [self.nodes[node_id] for node_id in ids if node_id in self.nodes]
         return Subgraph(nodes=nodes, edges=edges, seed_scores=dict(seed_scores or {}))
 
@@ -248,9 +255,31 @@ class InMemoryKG:
         if not hasattr(graph, "metadata"):
             graph.metadata = {}
         if not hasattr(graph, "edge_index"):
-            graph.edge_index = {
-                (edge.src, edge.dst, edge.type): edge.id
-                for edge in graph.edges.values()
-                if edge.valid_to is None
-            }
+            graph._rebuild_indexes()
+        if not hasattr(graph, "adjacency_index"):
+            graph._rebuild_indexes()
         return graph
+
+    def _rebuild_indexes(self) -> None:
+        self.edge_index = {}
+        self.adjacency_index = {}
+        for edge in self.edges.values():
+            if edge.valid_to is not None:
+                continue
+            self.edge_index[(edge.src, edge.dst, edge.type)] = edge.id
+            self._index_edge_adjacency(edge)
+
+    def _index_edge_adjacency(self, edge: KGEdge) -> None:
+        if edge.valid_to is not None:
+            return
+        self.adjacency_index.setdefault(edge.src, set()).add(edge.id)
+        self.adjacency_index.setdefault(edge.dst, set()).add(edge.id)
+
+    def _remove_edge_adjacency(self, edge: KGEdge) -> None:
+        for node_id in (edge.src, edge.dst):
+            edge_ids = self.adjacency_index.get(node_id)
+            if edge_ids is None:
+                continue
+            edge_ids.discard(edge.id)
+            if not edge_ids:
+                self.adjacency_index.pop(node_id, None)
