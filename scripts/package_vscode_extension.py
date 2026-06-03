@@ -37,6 +37,11 @@ def main() -> int:
         ("extension/extension.js", extension_dir / "extension.js"),
         ("extension/README.md", extension_dir / "README.md"),
     ]
+    resources_dir = extension_dir / "resources"
+    if resources_dir.exists():
+        for file_path in sorted(resources_dir.rglob("*")):
+            if file_path.is_file():
+                files.append((f"extension/resources/{file_path.relative_to(resources_dir)}", file_path))
 
     with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("extension.vsixmanifest", manifest)

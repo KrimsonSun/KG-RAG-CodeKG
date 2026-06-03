@@ -11,6 +11,7 @@
     "Other"
   ],
   "activationEvents": [
+    "onView:adaptiveKg.sidebar",
     "onCommand:adaptiveKg.indexWorkspace",
     "onCommand:adaptiveKg.queryWorkspace",
     "onCommand:adaptiveKg.enableCodexMcp",
@@ -23,6 +24,24 @@
   ],
   "main": "./extension.js",
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "adaptiveKg",
+          "title": "Adaptive KG",
+          "icon": "resources/adaptive-kg.svg"
+        }
+      ]
+    },
+    "views": {
+      "adaptiveKg": [
+        {
+          "id": "adaptiveKg.sidebar",
+          "type": "webview",
+          "name": "Repo Memory"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "adaptiveKg.indexWorkspace",

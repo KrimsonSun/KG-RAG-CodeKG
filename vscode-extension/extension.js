@@ -10,6 +10,12 @@ let apiProcess = null;
 function activate(context) {
   output = vscode.window.createOutputChannel("Adaptive KG-RAG");
   context.subscriptions.push(output);
+  context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider(
+      "adaptiveKg.sidebar",
+      new AdaptiveKGSidebarProvider()
+    )
+  );
 
   context.subscriptions.push(
     vscode.commands.registerCommand("adaptiveKg.indexWorkspace", indexWorkspace),
@@ -22,6 +28,33 @@ function activate(context) {
     vscode.commands.registerCommand("adaptiveKg.startApiServer", startApiServer),
     vscode.commands.registerCommand("adaptiveKg.evaluateLocalModel", evaluateLocalModel)
   );
+}
+
+class AdaptiveKGSidebarProvider {
+  async resolveWebviewView(webviewView) {
+    this.view = webviewView;
+    webviewView.webview.options = { enableScripts: true };
+    webviewView.webview.onDidReceiveMessage(async (message) => {
+      if (!message.command) return;
+      await vscode.commands.executeCommand(message.command);
+      if (message.refreshAfter) {
+        await this.refresh();
+      }
+    });
+    await this.refresh();
+  }
+
+  async refresh() {
+    if (!this.view) return;
+    const workspace = pickWorkspace({ silent: true });
+    let status = null;
+    if (workspace) {
+      status = await requestApi("/v1/status", {
+        root: workspace.fsPath
+      }) || await runCodeCli(["status", workspace.fsPath, "--json"]);
+    }
+    this.view.webview.html = renderSidebarHtml(status, Boolean(workspace));
+  }
 }
 
 async function indexWorkspace() {
@@ -688,6 +721,157 @@ function renderGraphExplorerHtml(nodes, edges) {
 </html>`;
 }
 
+function renderSidebarHtml(status, hasWorkspace) {
+  const summary = status?.summary || {};
+  const nodeTypes = summary.node_types || {};
+  const typeRows = Object.entries(nodeTypes)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([type, count]) => `<div class="row"><span>${escapeHtml(type)}</span><strong>${count}</strong></div>`)
+    .join("");
+  const graphReady = Boolean(status?.graph_exists);
+  const exportReady = Boolean(status?.agent_export_exists);
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    :root {
+      --bg: #10130f;
+      --panel: #1a2016;
+      --line: #37422d;
+      --text: #eef2dc;
+      --muted: #aeb79a;
+      --accent: #c7f36b;
+      --accent-soft: rgba(199, 243, 107, 0.12);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 14px;
+      color: var(--text);
+      background: linear-gradient(180deg, rgba(199, 243, 107, 0.08), transparent 180px);
+      font-family: ui-sans-serif, "SF Pro Display", "Avenir Next", sans-serif;
+    }
+    h2 {
+      margin: 0 0 6px;
+      font-size: 18px;
+      letter-spacing: -0.02em;
+    }
+    .muted { color: var(--muted); font-size: 12px; line-height: 1.45; }
+    .card {
+      margin-top: 12px;
+      padding: 12px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: rgba(26, 32, 22, 0.72);
+    }
+    .metric {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .metric div {
+      padding: 10px;
+      border-radius: 12px;
+      background: var(--accent-soft);
+    }
+    .metric strong {
+      display: block;
+      color: var(--accent);
+      font-size: 20px;
+      line-height: 1;
+      margin-bottom: 4px;
+    }
+    .pill {
+      display: inline-flex;
+      margin: 8px 6px 0 0;
+      padding: 4px 8px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .pill.ready { color: var(--accent); border-color: rgba(199, 243, 107, 0.45); }
+    button {
+      width: 100%;
+      margin-top: 8px;
+      padding: 9px 10px;
+      color: var(--text);
+      background: #202719;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      cursor: pointer;
+      text-align: left;
+    }
+    button:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .primary {
+      background: linear-gradient(135deg, rgba(199, 243, 107, 0.20), rgba(114, 214, 161, 0.12));
+      border-color: rgba(199, 243, 107, 0.45);
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 0;
+      color: var(--muted);
+      border-bottom: 1px solid rgba(55, 66, 45, 0.45);
+      font-size: 12px;
+    }
+    .row strong { color: var(--text); }
+  </style>
+</head>
+<body>
+  <h2>Adaptive KG</h2>
+  <div class="muted">Repo memory for coding agents. Index a workspace, inspect graph health, then let Codex use MCP tools.</div>
+  ${hasWorkspace ? `
+    <div class="card">
+      <span class="pill ${graphReady ? "ready" : ""}">${graphReady ? "Graph ready" : "No graph yet"}</span>
+      <span class="pill ${exportReady ? "ready" : ""}">${exportReady ? "Export ready" : "Export missing"}</span>
+      <div class="metric">
+        <div><strong>${summary.nodes ?? 0}</strong><span class="muted">nodes</span></div>
+        <div><strong>${summary.edges ?? 0}</strong><span class="muted">edges</span></div>
+      </div>
+      <div class="muted" style="margin-top:10px;">Pending updates: ${status?.pending_updates ?? 0}</div>
+    </div>
+    <div class="card">
+      <button class="primary" data-command="adaptiveKg.indexWorkspace" data-refresh="true">Index Workspace</button>
+      <button data-command="adaptiveKg.queryWorkspace">Query Workspace Graph</button>
+      <button data-command="adaptiveKg.openGraphExplorer">Open Graph Explorer</button>
+      <button data-command="adaptiveKg.showGraphStatus" data-refresh="true">Show Graph Status</button>
+      <button data-command="adaptiveKg.enableCodexMcp">Enable Codex MCP</button>
+      <button data-command="adaptiveKg.openAgentProtocol">Open Agent Protocol</button>
+      <button data-command="adaptiveKg.reviewPendingUpdates" data-refresh="true">Review Pending Updates</button>
+    </div>
+    <div class="card">
+      <div class="muted" style="margin-bottom:6px;">Node types</div>
+      ${typeRows || '<div class="muted">Index the workspace to populate graph types.</div>'}
+    </div>
+  ` : `
+    <div class="card">
+      <div class="muted">Open a workspace folder to use Adaptive KG.</div>
+    </div>
+  `}
+  <script>
+    const vscode = acquireVsCodeApi();
+    for (const button of document.querySelectorAll("button[data-command]")) {
+      button.addEventListener("click", () => {
+        vscode.postMessage({
+          command: button.dataset.command,
+          refreshAfter: button.dataset.refresh === "true"
+        });
+      });
+    }
+  </script>
+</body>
+</html>`;
+}
+
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (char) => ({
     "&": "&amp;",
@@ -703,10 +887,12 @@ function contextDisposeProcess(proc) {
   proc.once("exit", () => {});
 }
 
-function pickWorkspace() {
+function pickWorkspace(options = {}) {
   const folders = vscode.workspace.workspaceFolders;
   if (!folders || folders.length === 0) {
-    vscode.window.showWarningMessage("Open a workspace folder before using Adaptive KG.");
+    if (!options.silent) {
+      vscode.window.showWarningMessage("Open a workspace folder before using Adaptive KG.");
+    }
     return null;
   }
   return folders[0].uri;
