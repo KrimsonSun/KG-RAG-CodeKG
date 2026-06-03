@@ -202,9 +202,16 @@ async function startApiServer() {
   const host = config.get("apiHost", "127.0.0.1");
   const port = config.get("apiPort", 8765);
   const runtime = resolvePythonRuntime(workspace.fsPath);
+  const args = pythonModuleArgs("adaptive_kg.coding.cli", [
+    "serve",
+    "--host",
+    host,
+    "--port",
+    String(port)
+  ], runtime.sourceRoot);
   apiProcess = cp.spawn(
     pythonPath,
-    ["-m", "adaptive_kg.coding.cli", "serve", "--host", host, "--port", String(port)],
+    args,
     { cwd: runtime.cwd, env: runtime.env }
   );
   contextDisposeProcess(apiProcess);
@@ -226,12 +233,13 @@ async function enableCodexMcp() {
   const pythonPathEnv = runtime.sourceRoot === workspace.fsPath
     ? "src"
     : path.join(runtime.sourceRoot, "src");
+  const mcpArgs = pythonModuleArgs("adaptive_kg.coding.mcp", ["--root", "."], runtime.sourceRoot);
   const codexDir = path.join(workspace.fsPath, ".codex");
   const configPath = path.join(codexDir, "config.toml");
   const section = [
     "[mcp_servers.adaptive_kg]",
     `command = ${tomlString(pythonPath)}`,
-    'args = ["-m", "adaptive_kg.coding.mcp", "--root", "."]',
+    `args = ${tomlArray(mcpArgs)}`,
     `env = { PYTHONPATH = ${tomlString(pythonPathEnv)} }`,
     "startup_timeout_sec = 10",
     "tool_timeout_sec = 60",
@@ -420,8 +428,9 @@ function runPython(args, options) {
   const pythonPath = config.get("pythonPath", "python");
   const workspace = pickWorkspace({ silent: true });
   const runtime = resolvePythonRuntime(workspace?.fsPath);
+  const actualArgs = maybeBootstrapAdaptiveKgArgs(args, runtime.sourceRoot);
 
-  output.appendLine(`\n$ ${pythonPath} ${args.join(" ")}`);
+  output.appendLine(`\n$ ${pythonPath} ${actualArgs.join(" ")}`);
   output.appendLine(`cwd=${runtime.cwd}`);
   output.appendLine(`PYTHONPATH=${runtime.env.PYTHONPATH || ""}`);
   output.show(true);
@@ -429,7 +438,7 @@ function runPython(args, options) {
   return new Promise((resolve) => {
     cp.execFile(
       pythonPath,
-      args,
+      actualArgs,
       {
         cwd: runtime.cwd,
         env: runtime.env,
@@ -995,8 +1004,30 @@ function resolvePythonRuntime(workspaceRoot) {
   };
 }
 
+function maybeBootstrapAdaptiveKgArgs(args, sourceRoot) {
+  if (args[0] === "-m" && typeof args[1] === "string" && args[1].startsWith("adaptive_kg.")) {
+    return pythonModuleArgs(args[1], args.slice(2), sourceRoot);
+  }
+  return args;
+}
+
+function pythonModuleArgs(moduleName, moduleArgs, sourceRoot) {
+  const sourcePath = path.join(sourceRoot, "src");
+  const code = [
+    "import sys",
+    `sys.path.insert(0, ${JSON.stringify(sourcePath)})`,
+    `from ${moduleName} import main`,
+    "raise SystemExit(main())"
+  ].join("; ");
+  return ["-c", code, ...moduleArgs];
+}
+
 function tomlString(value) {
   return `"${String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+function tomlArray(values) {
+  return `[${values.map(tomlString).join(", ")}]`;
 }
 
 function contextDisposeProcess(proc) {

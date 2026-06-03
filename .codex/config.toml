@@ -1,6 +1,6 @@
 [mcp_servers.adaptive_kg]
 command = "python"
-args = ["-m", "adaptive_kg.coding.mcp", "--root", "."]
+args = ["-c", "import sys; sys.path.insert(0, \"src\"); from adaptive_kg.coding.mcp import main; raise SystemExit(main())", "--root", "."]
 env = { PYTHONPATH = "src" }
 startup_timeout_sec = 10
 tool_timeout_sec = 60
