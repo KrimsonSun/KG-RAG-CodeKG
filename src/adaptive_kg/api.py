@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 
 from .agent_export import export_agent_graph
 from .code_graph import CodeGraphIndexer, IndexStats
-from .encoder import create_text_encoder
+from .encoder import TextEncoder, create_text_encoder, encoder_profile
 from .graph import InMemoryKG, KGEdge, KGNode
 from .retriever import GraphRetriever, RetrievalHit
 
@@ -29,13 +29,21 @@ DEFAULT_MAX_PAYLOAD_TOKENS = 12_000
 DEFAULT_PAYLOAD_DESCRIPTION_CHARS = 1_600
 DEFAULT_PAYLOAD_METADATA_CHARS = 600
 DEFAULT_CONTEXT_WINDOW_TOKENS = 100_000_000
+EMBEDDING_PROFILE_META = "embedding_profile"
 
 
 class KGService:
     """Persistent repo KG operations shared by HTTP, IDE, and future MCP layers."""
 
-    def __init__(self, *, encoder_dim: int = 512, lexical_prefilter: int = 800) -> None:
-        self.encoder = create_text_encoder(dim=encoder_dim)
+    def __init__(
+        self,
+        *,
+        encoder: TextEncoder | None = None,
+        encoder_dim: int = 512,
+        embedding_provider: str | None = None,
+        lexical_prefilter: int = 800,
+    ) -> None:
+        self.encoder = encoder or create_text_encoder(dim=encoder_dim, provider=embedding_provider)
         self.lexical_prefilter = lexical_prefilter
         self._graph_cache: dict[Path, tuple[float | None, InMemoryKG]] = {}
 
@@ -46,13 +54,20 @@ class KGService:
         graph_path: str | Path | None = None,
         incremental: bool = True,
         agent_export: bool = True,
+        allow_embedding_provider_switch: bool = False,
     ) -> dict[str, Any]:
         root_path = Path(root).resolve()
         graph_file = _graph_path(root_path, graph_path)
         graph = self._load_graph(graph_file)
+        embedding_profile = _validate_embedding_profile(
+            graph,
+            encoder_profile(self.encoder),
+            allow_provider_switch=allow_embedding_provider_switch,
+        )
         indexer = CodeGraphIndexer(graph=graph, encoder=self.encoder)
         stats = indexer.index_incremental(root_path) if incremental else indexer.index(root_path)
         graph_file.parent.mkdir(parents=True, exist_ok=True)
+        graph.metadata[EMBEDDING_PROFILE_META] = embedding_profile["active_profile"]
         graph.save(graph_file)
 
         export_manifest = None
@@ -66,6 +81,7 @@ class KGService:
             "incremental": incremental,
             "stats": _stats_payload(stats),
             "agent_export": export_manifest,
+            "embedding_profile": embedding_profile,
         }
 
     def query(
@@ -89,6 +105,11 @@ class KGService:
         if ensure_indexed and root_path is not None and not graph_file.exists():
             self.index_workspace(root_path, graph_path=graph_file, incremental=True, agent_export=True)
         graph = self._load_graph(graph_file)
+        embedding_profile = _validate_embedding_profile(
+            graph,
+            encoder_profile(self.encoder),
+            allow_provider_switch=False,
+        )
         retriever = GraphRetriever(graph, self.encoder, lexical_prefilter=self.lexical_prefilter)
         hits = retriever.search(query, top_k=top_k, node_types=node_types)
         seed_ids = [hit.node.id for hit in hits]
@@ -120,6 +141,7 @@ class KGService:
         return {
             "query": query,
             "graph_path": str(graph_file),
+            "embedding_profile": embedding_profile["active_profile"],
             "hits": hit_payloads,
             "subgraph": {
                 "nodes": packed["nodes"],
@@ -247,6 +269,7 @@ class KGService:
             "pending_updates": _count_jsonl(pending_path),
             "summary": summary,
             "storage_profile": _storage_profile(graph_file, graph_dir),
+            "embedding_profile": self._status_embedding_profile(graph_file),
             "query_defaults": {
                 "top_k": 5,
                 "hops": 1,
@@ -256,6 +279,12 @@ class KGService:
             },
             "manifest": manifest,
         }
+
+    def _status_embedding_profile(self, graph_path: Path) -> dict[str, Any] | None:
+        if not graph_path.exists():
+            return None
+        graph = self._load_graph(graph_path)
+        return graph.metadata.get(EMBEDDING_PROFILE_META)
 
     def _load_graph(self, graph_path: Path) -> InMemoryKG:
         graph_path = graph_path.resolve()
@@ -387,6 +416,57 @@ def _stats_payload(stats: IndexStats) -> dict[str, int]:
         "unchanged_files": stats.unchanged_files,
         "deleted_files": stats.deleted_files,
     }
+
+
+def _validate_embedding_profile(
+    graph: InMemoryKG,
+    active_profile: dict[str, Any],
+    *,
+    allow_provider_switch: bool,
+) -> dict[str, Any]:
+    stored = graph.metadata.get(EMBEDDING_PROFILE_META)
+    if not stored:
+        return {
+            "status": "initialized",
+            "active_profile": active_profile,
+            "stored_profile": None,
+        }
+    if _profile_identity(stored) == _profile_identity(active_profile):
+        return {
+            "status": "match",
+            "active_profile": active_profile,
+            "stored_profile": stored,
+        }
+    if _profiles_are_provider_switch_compatible(stored, active_profile):
+        if allow_provider_switch:
+            return {
+                "status": "provider_switch_confirmed",
+                "active_profile": active_profile,
+                "stored_profile": stored,
+            }
+        raise ValueError(
+            "Embedding provider or base URL changed for the same model. "
+            "Confirm provider switch before reusing this graph, or rebuild the embedding profile."
+        )
+    raise ValueError(
+        "Embedding model profile changed. Rebuild the graph or use a separate embedding profile. "
+        f"stored={_profile_identity(stored)} active={_profile_identity(active_profile)}"
+    )
+
+
+def _profile_identity(profile: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: profile.get(key)
+        for key in ("provider", "base_url", "model", "dimensions", "dim", "binary", "task_type")
+        if profile.get(key) is not None
+    }
+
+
+def _profiles_are_provider_switch_compatible(stored: dict[str, Any], active: dict[str, Any]) -> bool:
+    comparable_keys = ("model", "dimensions", "dim", "binary", "task_type")
+    if any(stored.get(key) != active.get(key) for key in comparable_keys):
+        return False
+    return stored.get("provider") != active.get("provider") or stored.get("base_url") != active.get("base_url")
 
 
 def _select_subgraph_node_ids(

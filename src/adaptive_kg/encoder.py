@@ -84,22 +84,45 @@ class HashingTextEncoder:
     def encode_many(self, texts: Iterable[str]) -> list[np.ndarray]:
         return [self.encode(text) for text in texts]
 
+    def profile(self) -> dict[str, object]:
+        return {
+            "provider": "hashing",
+            "model": "deterministic-token-hashing",
+            "dim": self.dim,
+            "binary": self.binary,
+        }
+
 
 @dataclass
 class OpenAICompatibleEmbeddingEncoder:
     """Embedding encoder for OpenAI-compatible `/embeddings` endpoints."""
 
+    provider: str
     base_url: str
     api_key: str
     model: str
     dim: int = 0
     dimensions: int | None = None
     timeout: float = 30.0
+    batch_size: int = 96
 
     def encode(self, text: str) -> np.ndarray:
+        return self.encode_many([text])[0]
+
+    def encode_many(self, texts: Iterable[str]) -> list[np.ndarray]:
+        items = list(texts)
+        if not items:
+            return []
+        vectors: list[np.ndarray] = []
+        for start in range(0, len(items), self.batch_size):
+            batch = items[start:start + self.batch_size]
+            vectors.extend(self._embed_batch(batch))
+        return vectors
+
+    def _embed_batch(self, texts: list[str]) -> list[np.ndarray]:
         payload: dict[str, object] = {
             "model": self.model,
-            "input": text,
+            "input": texts,
             "encoding_format": "float",
         }
         if self.dimensions is not None:
@@ -110,12 +133,29 @@ class OpenAICompatibleEmbeddingEncoder:
             headers={"Authorization": f"Bearer {self.api_key}"},
             timeout=self.timeout,
         )
-        embedding = data.get("data", [{}])[0].get("embedding")
-        if not isinstance(embedding, list):
-            raise RuntimeError("Embedding response did not include data[0].embedding")
-        vector = _l2_normalize(np.asarray(embedding, dtype=np.float64))
-        self.dim = len(vector)
-        return vector
+        rows = data.get("data", [])
+        if not isinstance(rows, list):
+            raise RuntimeError("Embedding response did not include a data list")
+        rows = sorted(rows, key=lambda row: row.get("index", 0))
+        vectors = []
+        for row in rows:
+            embedding = row.get("embedding")
+            if not isinstance(embedding, list):
+                raise RuntimeError("Embedding response did not include data[].embedding")
+            vector = _l2_normalize(np.asarray(embedding, dtype=np.float64))
+            self.dim = len(vector)
+            vectors.append(vector)
+        if len(vectors) != len(texts):
+            raise RuntimeError(f"Embedding response returned {len(vectors)} vectors for {len(texts)} inputs")
+        return vectors
+
+    def profile(self) -> dict[str, object]:
+        return {
+            "provider": self.provider,
+            "base_url": self.base_url.rstrip("/"),
+            "model": self.model,
+            "dimensions": self.dimensions,
+        }
 
 
 @dataclass
@@ -148,6 +188,36 @@ class GeminiEmbeddingEncoder:
         self.dim = len(vector)
         return vector
 
+    def profile(self) -> dict[str, object]:
+        return {
+            "provider": "gemini",
+            "model": self.model,
+            "task_type": self.task_type,
+        }
+
+
+def encoder_profile(encoder: TextEncoder) -> dict[str, object]:
+    profile_fn = getattr(encoder, "profile", None)
+    if callable(profile_fn):
+        profile = dict(profile_fn())
+    else:
+        profile = {
+            "provider": encoder.__class__.__name__,
+            "model": encoder.__class__.__name__,
+            "dim": getattr(encoder, "dim", None),
+        }
+    profile["profile_id"] = embedding_profile_id(profile)
+    return profile
+
+
+def embedding_profile_id(profile: dict[str, object]) -> str:
+    public = {
+        key: value for key, value in profile.items()
+        if key not in {"profile_id"} and value is not None
+    }
+    body = json.dumps(public, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
+
 
 def create_text_encoder(*, dim: int = 512, provider: str | None = None) -> TextEncoder:
     """Create the repo-memory encoder.
@@ -162,30 +232,37 @@ def create_text_encoder(*, dim: int = 512, provider: str | None = None) -> TextE
         return HashingTextEncoder(dim=dim)
     dimensions = _optional_int(os.getenv("ADAPTIVE_KG_EMBEDDING_DIMENSIONS"))
     timeout = float(os.getenv("ADAPTIVE_KG_EMBEDDING_TIMEOUT", "30"))
+    batch_size = int(os.getenv("ADAPTIVE_KG_EMBEDDING_BATCH_SIZE", "96"))
     model = os.getenv("ADAPTIVE_KG_EMBEDDING_MODEL", "")
     if provider_key == "openai":
         return OpenAICompatibleEmbeddingEncoder(
+            provider="openai",
             base_url=os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1"),
             api_key=_require_env("OPENAI_API_KEY"),
             model=model or os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"),
             dimensions=dimensions,
             timeout=timeout,
+            batch_size=batch_size,
         )
     if provider_key == "openrouter":
         return OpenAICompatibleEmbeddingEncoder(
+            provider="openrouter",
             base_url=os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
             api_key=_require_env("OPENROUTER_API_KEY"),
             model=model or os.getenv("OPENROUTER_EMBEDDING_MODEL", "openai/text-embedding-3-small"),
             dimensions=dimensions,
             timeout=timeout,
+            batch_size=batch_size,
         )
     if provider_key in {"custom", "openai_compatible", "openai-compatible"}:
         return OpenAICompatibleEmbeddingEncoder(
+            provider="custom",
             base_url=os.getenv("KG_RAG_EMBEDDING_BASE_URL") or _require_env("KG_RAG_BASE_URL"),
             api_key=_require_env("KG_RAG_API_KEY"),
             model=model or _require_env("KG_RAG_EMBEDDING_MODEL"),
             dimensions=dimensions,
             timeout=timeout,
+            batch_size=batch_size,
         )
     if provider_key == "gemini":
         return GeminiEmbeddingEncoder(

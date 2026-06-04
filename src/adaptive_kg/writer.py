@@ -41,8 +41,11 @@ class GraphWriter:
     ) -> tuple[list[KGNode], int]:
         resolved: dict[str, KGNode] = {}
         touched: list[KGNode] = []
+        prepared = []
+        missing_texts: list[str] = []
+        missing_indexes: list[int] = []
 
-        for candidate in nodes:
+        for index, candidate in enumerate(nodes):
             metadata = _metadata_with_lexical_tokens(
                 candidate.name,
                 candidate.description,
@@ -53,8 +56,16 @@ class GraphWriter:
                 embedding_text = metadata.get("embedding_text")
                 if embedding_text is None and candidate.external_id is not None and candidate.type in {"Module", "Type"}:
                     embedding_text = candidate.name
-                embedding = self.encoder.encode(embedding_text or candidate.description or candidate.name)
+                missing_indexes.append(index)
+                missing_texts.append(embedding_text or candidate.description or candidate.name)
+            prepared.append([candidate, metadata, embedding])
 
+        if missing_texts:
+            embeddings = _encode_many(self.encoder, missing_texts)
+            for index, embedding in zip(missing_indexes, embeddings):
+                prepared[index][2] = embedding
+
+        for candidate, metadata, embedding in prepared:
             node = None
             if candidate.external_id is not None:
                 node = self.graph.get_by_external_id(candidate.external_id)
@@ -115,6 +126,13 @@ class GraphWriter:
                 edges_written += 1
 
         return touched, edges_written
+
+
+def _encode_many(encoder: TextEncoder, texts: list[str]):
+    encode_many = getattr(encoder, "encode_many", None)
+    if callable(encode_many):
+        return encode_many(texts)
+    return [encoder.encode(text) for text in texts]
 
 
 def _metadata_with_lexical_tokens(name: str, description: str, metadata: dict) -> dict:
