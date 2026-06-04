@@ -55,10 +55,11 @@ class KGService:
         incremental: bool = True,
         agent_export: bool = True,
         allow_embedding_provider_switch: bool = False,
+        reset_graph: bool = False,
     ) -> dict[str, Any]:
         root_path = Path(root).resolve()
         graph_file = _graph_path(root_path, graph_path)
-        graph = self._load_graph(graph_file)
+        graph = InMemoryKG() if reset_graph else self._load_graph(graph_file)
         embedding_profile = _validate_embedding_profile(
             graph,
             encoder_profile(self.encoder),
@@ -79,6 +80,7 @@ class KGService:
             "root": str(root_path),
             "graph_path": str(graph_file),
             "incremental": incremental,
+            "reset_graph": reset_graph,
             "stats": _stats_payload(stats),
             "agent_export": export_manifest,
             "embedding_profile": embedding_profile,
@@ -325,6 +327,8 @@ def make_handler(service: KGService) -> type[BaseHTTPRequestHandler]:
                         graph_path=payload.get("graph_path"),
                         incremental=bool(payload.get("incremental", True)),
                         agent_export=bool(payload.get("agent_export", True)),
+                        allow_embedding_provider_switch=bool(payload.get("allow_embedding_provider_switch", False)),
+                        reset_graph=bool(payload.get("reset_graph", False)),
                     )
                 elif parsed.path == "/v1/query":
                     result = service.query(

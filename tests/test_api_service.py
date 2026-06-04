@@ -102,6 +102,23 @@ class JobWorker:
         thread.join(timeout=2)
 
 
+def test_kg_service_reset_graph_rebuilds_from_scratch(tmp_path: Path) -> None:
+    old = tmp_path / "old.py"
+    old.write_text("def old_symbol():\n    return True\n", encoding="utf-8")
+    service = KGService()
+    service.index_workspace(tmp_path)
+
+    old.unlink()
+    (tmp_path / "new.py").write_text("def new_symbol():\n    return True\n", encoding="utf-8")
+    rebuilt = service.index_workspace(tmp_path, incremental=False, reset_graph=True)
+
+    assert rebuilt["reset_graph"] is True
+    graph = service.summary(root=tmp_path)
+    assert graph["nodes"] >= 2
+    result = service.query("old symbol", root=tmp_path, ensure_indexed=False)
+    assert not any(hit["path"] == "old.py" for hit in result["hits"])
+
+
 def test_query_payload_truncates_long_file_descriptions(tmp_path: Path) -> None:
     long_json = '{"configuration": "' + ("x" * 20_000) + '"}\n'
     (tmp_path / "schema.json").write_text(long_json, encoding="utf-8")

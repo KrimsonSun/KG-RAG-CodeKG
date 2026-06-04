@@ -2,7 +2,7 @@
   "name": "adaptive-kg-rag",
   "displayName": "Adaptive KG-RAG Beta",
   "description": "Index a workspace into a lightweight code knowledge graph and query symbols from VS Code.",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "publisher": "adaptive-kg",
   "engines": {
     "vscode": "^1.85.0"
@@ -13,6 +13,7 @@
   "activationEvents": [
     "onView:adaptiveKg.sidebar",
     "onCommand:adaptiveKg.indexWorkspace",
+    "onCommand:adaptiveKg.rebuildWorkspace",
     "onCommand:adaptiveKg.queryWorkspace",
     "onCommand:adaptiveKg.enableCodexMcp",
     "onCommand:adaptiveKg.showGraphStatus",
@@ -46,6 +47,10 @@
       {
         "command": "adaptiveKg.indexWorkspace",
         "title": "Adaptive KG: Index Workspace"
+      },
+      {
+        "command": "adaptiveKg.rebuildWorkspace",
+        "title": "Adaptive KG: Rebuild Workspace Graph"
       },
       {
         "command": "adaptiveKg.queryWorkspace",

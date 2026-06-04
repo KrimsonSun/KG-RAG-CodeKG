@@ -29,6 +29,7 @@ const I18N = {
     pendingUpdates: "Pending updates",
     sidebarSubtitle: "Repo memory for coding agents. Index a workspace, inspect graph health, then connect it to your agent through MCP.",
     indexWorkspace: "Index Workspace",
+    rebuildWorkspace: "Rebuild Graph",
     queryWorkspace: "Query Workspace Graph",
     openExplorer: "Open Graph Explorer",
     showStatus: "Show Graph Status",
@@ -46,6 +47,8 @@ const I18N = {
     configureMcp: "Configure",
     configured: "Configured",
     notConfigured: "Not configured",
+    rebuildConfirm: "Rebuild the entire Adaptive KG graph for this workspace? This discards the old graph vectors and re-indexes with the current embedding settings.",
+    rebuildConfirmAction: "Rebuild Graph",
     mcpWriteFailed: "Could not write MCP config"
   },
   "zh-CN": {
@@ -68,6 +71,7 @@ const I18N = {
     pendingUpdates: "待处理更新",
     sidebarSubtitle: "面向编码 Agent 的仓库记忆。先为工作区建图，检查图状态，再通过 MCP 接入你正在用的 Agent。",
     indexWorkspace: "索引工作区",
+    rebuildWorkspace: "完整重建图",
     queryWorkspace: "查询工作区图",
     openExplorer: "打开图浏览器",
     showStatus: "显示图状态",
@@ -85,6 +89,8 @@ const I18N = {
     configureMcp: "继续配置",
     configured: "已配置",
     notConfigured: "未配置",
+    rebuildConfirm: "要完整重建当前工作区的 Adaptive KG 图吗？这会丢弃旧图向量，并用当前 embedding 设置重新索引。",
+    rebuildConfirmAction: "重建整图",
     mcpWriteFailed: "无法写入 MCP 配置"
   }
 };
@@ -101,6 +107,7 @@ function activate(context) {
 
   context.subscriptions.push(
     vscode.commands.registerCommand("adaptiveKg.indexWorkspace", indexWorkspace),
+    vscode.commands.registerCommand("adaptiveKg.rebuildWorkspace", rebuildWorkspace),
     vscode.commands.registerCommand("adaptiveKg.queryWorkspace", queryWorkspace),
     vscode.commands.registerCommand("adaptiveKg.enableCodexMcp", enableCodexMcp),
     vscode.commands.registerCommand("adaptiveKg.showGraphStatus", showGraphStatus),
@@ -159,6 +166,37 @@ async function indexWorkspace() {
   output.show(true);
   vscode.window.showInformationMessage(
     `Adaptive KG indexed ${stats.graph_nodes} nodes and ${stats.graph_edges} edges.`
+  );
+}
+
+async function rebuildWorkspace() {
+  const workspace = pickWorkspace();
+  if (!workspace) return;
+  const choice = await vscode.window.showWarningMessage(
+    t("rebuildConfirm"),
+    { modal: true },
+    t("rebuildConfirmAction")
+  );
+  if (choice !== t("rebuildConfirmAction")) return;
+
+  const result = await runCodeCli([
+    "index",
+    workspace.fsPath,
+    "--json",
+    "--rebuild",
+    "--no-incremental"
+  ]);
+  if (!result) return;
+  const stats = result.stats;
+  output.appendLine(`Rebuilt ${result.root}`);
+  output.appendLine(`nodes=${stats.graph_nodes} edges=${stats.graph_edges}`);
+  output.appendLine(`graph=${result.graph_path}`);
+  if (result.embedding_profile) {
+    output.appendLine(`embedding_profile=${JSON.stringify(result.embedding_profile.active_profile || result.embedding_profile)}`);
+  }
+  output.show(true);
+  vscode.window.showInformationMessage(
+    `Adaptive KG rebuilt ${stats.graph_nodes} nodes and ${stats.graph_edges} edges.`
   );
 }
 
@@ -1003,6 +1041,7 @@ function renderSidebarHtml(status, hasWorkspace, mcpStatus) {
     </div>
     <div class="card">
       <button class="primary" data-command="adaptiveKg.indexWorkspace" data-refresh="true">${escapeHtml(L.indexWorkspace)}</button>
+      <button data-command="adaptiveKg.rebuildWorkspace" data-refresh="true">${escapeHtml(L.rebuildWorkspace)}</button>
       <button data-command="adaptiveKg.queryWorkspace">${escapeHtml(L.queryWorkspace)}</button>
       <button data-command="adaptiveKg.openGraphExplorer">${escapeHtml(L.openExplorer)}</button>
       <button data-command="adaptiveKg.showGraphStatus" data-refresh="true">${escapeHtml(L.showStatus)}</button>

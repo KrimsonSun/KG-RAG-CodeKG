@@ -31,6 +31,8 @@ def main(argv: list[str] | None = None) -> int:
             graph_path=args.graph_path,
             incremental=not args.no_incremental,
             agent_export=not args.no_agent_export,
+            allow_embedding_provider_switch=args.allow_embedding_provider_switch,
+            reset_graph=args.rebuild,
         )
         _emit(result, json_output=args.json)
         return 0
@@ -89,6 +91,12 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_json(index)
     index.add_argument("--no-incremental", action="store_true")
     index.add_argument("--no-agent-export", action="store_true")
+    index.add_argument("--rebuild", action="store_true", help="Discard the existing graph and rebuild it from scratch.")
+    index.add_argument(
+        "--allow-embedding-provider-switch",
+        action="store_true",
+        help="Allow reusing the graph when only the embedding provider/base URL changed for the same model.",
+    )
 
     query = subcommands.add_parser("query", help="Query the persistent repository KG")
     _add_root(query)

@@ -32,3 +32,21 @@ def test_coding_cli_indexes_queries_and_summarizes(tmp_path: Path, capsys) -> No
     assert main(["pending-updates", str(tmp_path), "--json"]) == 0
     pending = json.loads(capsys.readouterr().out)
     assert pending["count"] == 0
+
+
+def test_coding_cli_rebuild_discards_old_graph_nodes(tmp_path: Path, capsys) -> None:
+    target = tmp_path / "old.py"
+    target.write_text("def old_symbol():\n    return True\n", encoding="utf-8")
+
+    assert main(["index", str(tmp_path), "--json"]) == 0
+    capsys.readouterr()
+    target.unlink()
+    (tmp_path / "new.py").write_text("def new_symbol():\n    return True\n", encoding="utf-8")
+
+    assert main(["index", str(tmp_path), "--json", "--rebuild", "--no-incremental"]) == 0
+    rebuilt = json.loads(capsys.readouterr().out)
+    assert rebuilt["reset_graph"] is True
+
+    assert main(["query", str(tmp_path), "old symbol", "--json", "--no-ensure-indexed"]) == 0
+    queried = json.loads(capsys.readouterr().out)
+    assert not any(hit["path"] == "old.py" for hit in queried["hits"])

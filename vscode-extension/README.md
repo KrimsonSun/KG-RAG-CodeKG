@@ -8,6 +8,7 @@ fall back to the package CLI.
 ## Commands
 
 - `Adaptive KG: Index Workspace`
+- `Adaptive KG: Rebuild Workspace Graph`
 - `Adaptive KG: Query Workspace Graph`
 - `Adaptive KG: Configure Agent MCP`
 - `Adaptive KG: Show Graph Status`
@@ -33,6 +34,10 @@ rewriting or adding another agent target.
 The graph explorer reads `.adaptive_kg/nodes.jsonl` and `edges.jsonl`, then lets
 you search symbols/files, filter node and edge types, inspect related edges, and
 open source locations from graph nodes.
+
+Use `Adaptive KG: Rebuild Workspace Graph` only when you intentionally want to
+discard the old graph vectors and rebuild the repo with the current embedding
+settings. Normal indexing stays incremental.
 
 ## Try it in Extension Development Host
 

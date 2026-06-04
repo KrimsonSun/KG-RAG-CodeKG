@@ -81,6 +81,8 @@ class AdaptiveKGMCPServer:
             graph_path=args.get("graph_path"),
             incremental=bool(args.get("incremental", True)),
             agent_export=bool(args.get("agent_export", True)),
+            allow_embedding_provider_switch=bool(args.get("allow_embedding_provider_switch", False)),
+            reset_graph=bool(args.get("reset_graph", False)),
         )
 
     def _tool_query(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -206,6 +208,16 @@ def _tool_schemas() -> list[dict[str, Any]]:
                     "graph_path": graph_path_prop,
                     "incremental": {"type": "boolean", "default": True},
                     "agent_export": {"type": "boolean", "default": True},
+                    "reset_graph": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Discard the existing graph and rebuild it from scratch.",
+                    },
+                    "allow_embedding_provider_switch": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Allow reuse when only the embedding provider/base URL changed for the same model.",
+                    },
                 },
             },
         },
