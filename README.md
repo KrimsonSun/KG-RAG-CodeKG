@@ -1,11 +1,19 @@
 # KG-RAG-CodeKG
 
-Repo-local knowledge graph memory for coding agents.
+Public beta: local-first knowledge graph repo memory for coding agents.
 
 This repository is the product/dev fork for the **repo memory** direction from
 `KG-RAG-Research`. The original repository should keep moving on LongMemEval and
 research benchmarks; this repository should focus on making repository memory
 useful to Codex, Claude Code, Cursor, VS Code, and other coding tools.
+
+Default mode is Hash/KG: offline, low-latency, and no API key required. Real
+embedding backends are optional quality mode for fuzzy semantic retrieval. MCP
+is the preferred integration path because the host agent keeps using its own
+model session.
+
+See [SECURITY.md](SECURITY.md) for privacy notes and
+[KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) for beta limitations.
 
 ## Scope
 
@@ -47,9 +55,9 @@ adaptive-kg-code status .
 adaptive-kg-code pending-updates .
 ```
 
-For Codex MCP, copy [docs/CODEX_MCP_CONFIG.toml.example](docs/CODEX_MCP_CONFIG.toml.example)
-into `.codex/config.toml` for the target repo, or use the VS Code command
-`Adaptive KG: Enable Codex MCP For Workspace`.
+For MCP setup, use the VS Code command `Adaptive KG: Configure Agent MCP` or
+copy [docs/CODEX_MCP_CONFIG.toml.example](docs/CODEX_MCP_CONFIG.toml.example)
+into `.codex/config.toml` for Codex.
 
 Run the optional local HTTP API:
 

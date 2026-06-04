@@ -8,6 +8,7 @@ VSIX zip layout expected by VS Code:
 - extension/package.json
 - extension/extension.js
 - extension/README.md
+- extension/python/src/adaptive_kg/...
 """
 
 from __future__ import annotations
@@ -37,6 +38,13 @@ def main() -> int:
         ("extension/extension.js", extension_dir / "extension.js"),
         ("extension/README.md", extension_dir / "README.md"),
     ]
+    source_dir = extension_dir.parent / "src" / "adaptive_kg"
+    if source_dir.exists():
+        for file_path in sorted(source_dir.rglob("*.py")):
+            files.append((
+                f"extension/python/src/adaptive_kg/{file_path.relative_to(source_dir)}",
+                file_path,
+            ))
     resources_dir = extension_dir / "resources"
     if resources_dir.exists():
         for file_path in sorted(resources_dir.rglob("*")):
@@ -95,6 +103,7 @@ def _content_types() -> str:
   <Default Extension="json" ContentType="application/json" />
   <Default Extension="js" ContentType="application/javascript" />
   <Default Extension="md" ContentType="text/markdown" />
+  <Default Extension="py" ContentType="text/x-python" />
   <Default Extension="vsixmanifest" ContentType="text/xml" />
   <Override PartName="/extension.vsixmanifest" ContentType="text/xml" />
 </Types>

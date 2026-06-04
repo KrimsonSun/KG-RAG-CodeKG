@@ -27,6 +27,8 @@ const I18N = {
     nodes: "nodes",
     edges: "edges",
     pendingUpdates: "Pending updates",
+    indexing: "Building Adaptive KG graph...",
+    rebuilding: "Rebuilding Adaptive KG graph...",
     sidebarSubtitle: "Repo memory for coding agents. Index a workspace, inspect graph health, then connect it to your agent through MCP.",
     indexWorkspace: "Index Workspace",
     rebuildWorkspace: "Rebuild Graph",
@@ -69,6 +71,8 @@ const I18N = {
     nodes: "节点",
     edges: "边",
     pendingUpdates: "待处理更新",
+    indexing: "正在构建 Adaptive KG 图...",
+    rebuilding: "正在完整重建 Adaptive KG 图...",
     sidebarSubtitle: "面向编码 Agent 的仓库记忆。先为工作区建图，检查图状态，再通过 MCP 接入你正在用的 Agent。",
     indexWorkspace: "索引工作区",
     rebuildWorkspace: "完整重建图",
@@ -150,11 +154,18 @@ class AdaptiveKGSidebarProvider {
 async function indexWorkspace() {
   const workspace = pickWorkspace();
   if (!workspace) return;
-  const result = await requestApi("/v1/index", {
-    root: workspace.fsPath,
-    incremental: true,
-    agent_export: true
-  }) || await runCodeCli(["index", workspace.fsPath, "--json"]);
+  const result = await vscode.window.withProgress(
+    {
+      location: vscode.ProgressLocation.Notification,
+      title: t("indexing"),
+      cancellable: false
+    },
+    async () => requestApi("/v1/index", {
+      root: workspace.fsPath,
+      incremental: true,
+      agent_export: true
+    }) || runCodeCli(["index", workspace.fsPath, "--json"])
+  );
   if (!result) return;
   const stats = result.stats;
   output.appendLine(`Indexed ${result.root}`);
@@ -179,13 +190,20 @@ async function rebuildWorkspace() {
   );
   if (choice !== t("rebuildConfirmAction")) return;
 
-  const result = await runCodeCli([
-    "index",
-    workspace.fsPath,
-    "--json",
-    "--rebuild",
-    "--no-incremental"
-  ]);
+  const result = await vscode.window.withProgress(
+    {
+      location: vscode.ProgressLocation.Notification,
+      title: t("rebuilding"),
+      cancellable: false
+    },
+    async () => runCodeCli([
+      "index",
+      workspace.fsPath,
+      "--json",
+      "--rebuild",
+      "--no-incremental"
+    ])
+  );
   if (!result) return;
   const stats = result.stats;
   output.appendLine(`Rebuilt ${result.root}`);
@@ -1223,6 +1241,7 @@ function resolvePythonRuntime(workspaceRoot) {
   const candidates = [
     configuredRoot,
     workspaceRoot,
+    path.join(__dirname, "python"),
     path.resolve(__dirname, "..")
   ].filter(Boolean).map((item) => path.resolve(item));
   const sourceRoot = candidates.find((candidate) => {
