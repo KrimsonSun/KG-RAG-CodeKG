@@ -21,7 +21,8 @@ fall back to the package CLI.
 The MCP command opens an agent picker and writes or updates only the
 `adaptive_kg` server entry for the selected target:
 
-- Codex: `.codex/config.toml`
+- Codex (user/global): `~/.codex/config.toml` (recommended for new Codex sessions)
+- Codex (workspace): `.codex/config.toml`
 - Claude Code: `.mcp.json`
 - Cursor: `.cursor/mcp.json`
 - Antigravity: `~/.gemini/antigravity/mcp_config.json`
@@ -30,6 +31,11 @@ MCP mode does not require model API keys from the user; Adaptive KG only exposes
 repo-memory tools and the host agent keeps using its own session. The command
 checks whether `adaptive_kg` already exists before writing, and prompts before
 rewriting or adding another agent target.
+
+After writing config, restart the target agent or open a new session. MCP tools
+are exposed by the agent runtime at startup; writing the file alone does not
+hot-load `adaptive_kg_index`, `adaptive_kg_query`, or `adaptive_kg_status` into
+an already-running session.
 
 The graph explorer reads `.adaptive_kg/nodes.jsonl` and `edges.jsonl`, then lets
 you search symbols/files, filter node and edge types, inspect related edges, and

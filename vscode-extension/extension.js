@@ -42,7 +42,7 @@ const I18N = {
     noTypes: "Index the workspace to populate graph types.",
     noWorkspace: "Open a workspace folder to use Adaptive KG.",
     chooseAgent: "Choose an agent MCP config",
-    mcpEnabled: "Adaptive KG MCP configured for {agent}. Restart the agent to load the tool.",
+    mcpEnabled: "Adaptive KG MCP configured for {agent}. Restart the agent or open a new session to expose adaptive_kg_* tools.",
     mcpAlreadyConfigured: "Adaptive KG MCP is already configured for {agent}.",
     mcpOtherAgentsConfigured: "Adaptive KG MCP is already configured for {agents}. Configure it for {agent} too?",
     rewriteMcp: "Rewrite Config",
@@ -86,7 +86,7 @@ const I18N = {
     noTypes: "索引工作区后会显示图类型。",
     noWorkspace: "打开一个工作区文件夹后即可使用 Adaptive KG。",
     chooseAgent: "选择要写入的 Agent MCP 配置",
-    mcpEnabled: "已为 {agent} 配置 Adaptive KG MCP。请重启该 Agent 以加载工具。",
+    mcpEnabled: "已为 {agent} 配置 Adaptive KG MCP。请重启该 Agent 或新开会话，才能暴露 adaptive_kg_* 工具。",
     mcpAlreadyConfigured: "{agent} 已经配置过 Adaptive KG MCP。",
     mcpOtherAgentsConfigured: "当前已经为 {agents} 配置过 Adaptive KG MCP。还要为 {agent} 配置吗？",
     rewriteMcp: "重新写入配置",
@@ -1117,8 +1117,15 @@ function getLanguage() {
 function mcpAgentOptions(workspaceRoot) {
   return [
     {
-      id: "codex",
-      label: "Codex",
+      id: "codex-user",
+      label: "Codex (user/global)",
+      scope: "user ~/.codex/config.toml · recommended",
+      configPath: path.join(userHomeDir(), ".codex", "config.toml"),
+      format: "codexToml"
+    },
+    {
+      id: "codex-workspace",
+      label: "Codex (workspace)",
       scope: "workspace .codex/config.toml",
       configPath: path.join(workspaceRoot, ".codex", "config.toml"),
       format: "codexToml"

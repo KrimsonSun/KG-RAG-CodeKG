@@ -93,7 +93,8 @@ MCP 工具暴露出去，让这些 Agent 在需要 repo context 时来查询。
 `adaptive-kg-mcp --root .` is a generic stdio MCP process. The VS Code extension
 can write MCP config for multiple agents from one dropdown:
 
-- Codex workspace config: `.codex/config.toml`
+- Codex user/global config: `~/.codex/config.toml` (recommended for exposing tools in new Codex sessions)
+- Codex workspace config: `.codex/config.toml` (project-scoped fallback)
 - Claude Code project config: `.mcp.json`
 - Cursor workspace config: `.cursor/mcp.json`
 - Antigravity user config: `~/.gemini/antigravity/mcp_config.json`
@@ -102,10 +103,16 @@ can write MCP config for multiple agents from one dropdown:
 VS Code 里选择 Agent，然后把同一个 Adaptive KG MCP server 写进对应工具的 MCP
 配置文件。
 
-For project-scoped configs such as Codex, Claude Code, and Cursor, each new repo
-normally needs its own MCP config because the tool should point at that repo's
-KG state. Antigravity currently uses a user-level MCP config file, so it is closer
-to "configure once, reuse from the agent," depending on how Antigravity launches
+Codex can use either user/global config or workspace config. The user/global
+path is the safer default when the goal is "start a new Codex session and see
+`adaptive_kg_*` tools exposed." Workspace config is useful when you want the MCP
+server definition to live with a specific repo, but the already-running agent may
+not hot-load it. Restart the agent or open a new session after writing config.
+
+For project-scoped configs such as Claude Code and Cursor, each new repo normally
+needs its own MCP config because the tool should point at that repo's KG state.
+Antigravity currently uses a user-level MCP config file, so it is closer to
+"configure once, reuse from the agent," depending on how Antigravity launches
 stdio MCP servers for a project.
 
 对用户来说可以这么理解：项目级配置通常是“每个仓库配置一次”，这样 Agent 查询的就是
