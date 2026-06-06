@@ -12,15 +12,25 @@ from .encoder import HashingTextEncoder, TextEncoder, code_tokens
 DEFAULT_IGNORE_DIRS = {
     ".git",
     ".claude",
+    ".cache",
+    ".adaptive_kg",
     ".mypy_cache",
+    ".next",
     ".pytest_cache",
     ".ruff_cache",
+    ".turbo",
     ".venv",
     "__pycache__",
     "cache",
+    "coverage",
     "dist",
     "build",
+    "logs",
     "node_modules",
+    "out",
+    "output",
+    "outputs",
+    "results",
 }
 
 

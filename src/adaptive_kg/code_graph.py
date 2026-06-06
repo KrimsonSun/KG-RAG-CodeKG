@@ -35,15 +35,25 @@ DEFAULT_EXTENSIONS = {
 DEFAULT_IGNORE_DIRS = {
     ".git",
     ".claude",
+    ".cache",
+    ".adaptive_kg",
     ".mypy_cache",
+    ".next",
     ".pytest_cache",
     ".ruff_cache",
+    ".turbo",
     ".venv",
     "__pycache__",
     "cache",
+    "coverage",
     "dist",
     "build",
+    "logs",
     "node_modules",
+    "out",
+    "output",
+    "outputs",
+    "results",
 }
 FILE_DESCRIPTION_PREVIEW_CHARS = 4_000
 
