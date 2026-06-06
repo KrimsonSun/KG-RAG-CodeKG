@@ -21,7 +21,6 @@ DEFAULT_IGNORE_DIRS = {
     "dist",
     "build",
     "node_modules",
-    "vscode-extension",
 }
 
 
