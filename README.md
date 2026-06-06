@@ -253,6 +253,19 @@ KG_RAG_EMBEDDING_MODEL=...
 可能不同。这个选择是有意保守的：默认不花钱；只有开发者明确打开 API-backed embedding
 时才会调用外部 embedding API。
 
+## Ignore Rules And Artifacts
+
+Adaptive KG keeps generated files and result artifacts out of the main code
+graph by default. This avoids polluting repo-memory retrieval with `.next/`,
+`node_modules/`, build outputs, eval outputs, caches, and prior `.adaptive_kg/`
+exports.
+
+如果某个项目有自己的垃圾目录或实验产物目录，可以把
+`.adaptive_kgignore.example` 复制成项目根目录的 `.adaptive_kgignore` 并增删规则。
+这些路径不会进主图，但不会对 Agent 完全隐身：每次导出 graph 时会生成
+`.adaptive_kg/IGNORED_ARTIFACTS.md`，告诉 LLM 哪些结果产物、报告、build artifacts
+需要单独用文件搜索查看。
+
 ## Development Direction
 
 The near-term goal is a repo-memory MVP that can:
@@ -267,7 +280,7 @@ Current experience checklist:
 
 - CLI can index, query, summarize, show status, delete stale paths, and show pending updates.
 - MCP exposes index/query/delete/propose/summary/status/pending-update tools.
-- VS Code beta can index/query, enable Codex MCP, show status, browse the graph, open agent protocol, and review pending updates.
+- VS Code beta can index/query, enable Codex MCP, show status, browse the graph, prepare an LLM graph audit packet, open agent protocol, and review pending updates.
 
 Useful graph entities include `File`, `Symbol`, `Module`, `Test`, `Bug`,
 `Decision`, `Invariant`, `Commit`, and review findings. Useful edges include

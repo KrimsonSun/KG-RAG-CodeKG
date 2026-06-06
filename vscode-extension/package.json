@@ -2,7 +2,7 @@
   "name": "adaptive-kg-rag",
   "displayName": "Adaptive KG-RAG Beta",
   "description": "Index a workspace into a lightweight code knowledge graph and query symbols from VS Code.",
-  "version": "0.0.9",
+  "version": "0.0.10",
   "publisher": "adaptive-kg",
   "engines": {
     "vscode": "^1.85.0"
@@ -19,6 +19,7 @@
     "onCommand:adaptiveKg.uninstallAgentMcp",
     "onCommand:adaptiveKg.showGraphStatus",
     "onCommand:adaptiveKg.openGraphExplorer",
+    "onCommand:adaptiveKg.prepareGraphAudit",
     "onCommand:adaptiveKg.openAgentProtocol",
     "onCommand:adaptiveKg.reviewPendingUpdates",
     "onCommand:adaptiveKg.startApiServer",
@@ -72,6 +73,10 @@
       {
         "command": "adaptiveKg.openGraphExplorer",
         "title": "Adaptive KG: Open Graph Explorer"
+      },
+      {
+        "command": "adaptiveKg.prepareGraphAudit",
+        "title": "Adaptive KG: Prepare LLM Graph Audit"
       },
       {
         "command": "adaptiveKg.openAgentProtocol",

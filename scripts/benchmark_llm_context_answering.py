@@ -22,7 +22,7 @@ from typing import Any
 from urllib import request
 
 from adaptive_kg.api import KGService
-from adaptive_kg.baselines import DEFAULT_IGNORE_DIRS
+from adaptive_kg.ignore_rules import load_ignore_rules
 
 
 CODE_EXTENSIONS = {".py", ".md", ".txt", ".toml", ".yaml", ".yml", ".json", ".js", ".jsx", ".cjs", ".mjs", ".ts", ".tsx", ".java"}
@@ -152,11 +152,11 @@ def build_full_context(root: Path, *, max_tokens: int) -> str:
 
 def iter_clean_files(root: Path) -> list[Path]:
     paths: list[Path] = []
+    ignore_rules = load_ignore_rules(root)
     for path in root.rglob("*"):
         if not path.is_file() or path.suffix not in CODE_EXTENSIONS:
             continue
-        rel_parts = path.relative_to(root).parts
-        if any(part in DEFAULT_IGNORE_DIRS or part.startswith(".codex") for part in rel_parts):
+        if ignore_rules.ignores(path, is_dir=False):
             continue
         if path.stat().st_size > 512_000:
             continue

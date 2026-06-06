@@ -187,7 +187,7 @@ def case_from_edge(edge: KGEdge, src: KGNode, dst: KGNode, index: int) -> Detail
         return DetailCase(
             id=f"calls-{index}",
             category="multi_hop_call_relation",
-            query=f"Which implementation calls {dst.name}, and what callee evidence should be checked?",
+            query=f"Where is the call from {src.name} to {dst.name} located? Return the caller implementation path and callee evidence.",
             expected_paths=unique_tuple([src_path, dst_path]),
             expected_symbols=unique_tuple([src.name, dst.name]),
         )
@@ -195,7 +195,7 @@ def case_from_edge(edge: KGEdge, src: KGNode, dst: KGNode, index: int) -> Detail
         return DetailCase(
             id=f"defines-{index}",
             category="symbol_definition_detail",
-            query=f"Where is {dst.name} defined, and what parent file or symbol owns that definition?",
+            query=f"Where is symbol {dst.name} defined under owner {src.name}? Return the definition file path.",
             expected_paths=unique_tuple([dst_path, src_path]),
             expected_symbols=unique_tuple([dst.name, src.name]),
         )
@@ -203,7 +203,7 @@ def case_from_edge(edge: KGEdge, src: KGNode, dst: KGNode, index: int) -> Detail
         return DetailCase(
             id=f"imports-{index}",
             category="dependency_detail",
-            query=f"Which source file imports {dst.name}, and where should that dependency be verified?",
+            query=f"Which source file named {src.name} imports {dst.name}? Return the importing file path.",
             expected_paths=unique_tuple([src_path]),
             expected_symbols=unique_tuple([dst.name, src.name]),
         )
@@ -211,7 +211,7 @@ def case_from_edge(edge: KGEdge, src: KGNode, dst: KGNode, index: int) -> Detail
         return DetailCase(
             id=f"type-ref-{index}",
             category="type_reference_detail",
-            query=f"Which symbol references type {dst.name}, and where is that type reference located?",
+            query=f"Where does {src.name} reference type {dst.name}? Return the source path for that type reference.",
             expected_paths=unique_tuple([src_path, dst_path]),
             expected_symbols=unique_tuple([src.name, dst.name]),
         )

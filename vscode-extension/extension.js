@@ -34,6 +34,7 @@ const I18N = {
     rebuildWorkspace: "Rebuild Graph",
     queryWorkspace: "Query Workspace Graph",
     openExplorer: "Open Graph Explorer",
+    prepareAudit: "Prepare LLM Graph Audit",
     showStatus: "Show Graph Status",
     enableMcp: "Configure Agent MCP",
     uninstallMcp: "Uninstall Agent MCP",
@@ -82,6 +83,7 @@ const I18N = {
     rebuildWorkspace: "完整重建图",
     queryWorkspace: "查询工作区图",
     openExplorer: "打开图浏览器",
+    prepareAudit: "准备 LLM 图谱审查",
     showStatus: "显示图状态",
     enableMcp: "配置 Agent MCP",
     uninstallMcp: "卸载 Agent MCP",
@@ -125,6 +127,7 @@ function activate(context) {
     vscode.commands.registerCommand("adaptiveKg.uninstallAgentMcp", uninstallAgentMcp),
     vscode.commands.registerCommand("adaptiveKg.showGraphStatus", showGraphStatus),
     vscode.commands.registerCommand("adaptiveKg.openGraphExplorer", openGraphExplorer),
+    vscode.commands.registerCommand("adaptiveKg.prepareGraphAudit", prepareGraphAudit),
     vscode.commands.registerCommand("adaptiveKg.openAgentProtocol", openAgentProtocol),
     vscode.commands.registerCommand("adaptiveKg.reviewPendingUpdates", reviewPendingUpdates),
     vscode.commands.registerCommand("adaptiveKg.startApiServer", startApiServer),
@@ -455,6 +458,39 @@ async function showGraphStatus() {
   vscode.window.showInformationMessage(
     `Adaptive KG: ${summary.nodes ?? 0} nodes, ${summary.edges ?? 0} edges, ${result.pending_updates ?? 0} pending updates.`
   );
+}
+
+async function prepareGraphAudit() {
+  const workspace = pickWorkspace();
+  if (!workspace) return;
+  const result = await requestApi("/v1/graph_audit", {
+    root: workspace.fsPath
+  }) || await runCodeCli(["graph-audit", workspace.fsPath, "--json"]);
+  if (!result) return;
+  const body = [
+    "# Adaptive KG LLM Graph Audit",
+    "",
+    "This document was generated locally. No model API call has been made by this command.",
+    "Review or paste the prompt below into the coding agent/model you trust.",
+    "",
+    "## Audit Prompt",
+    "",
+    "```text",
+    result.llm_review_prompt || "",
+    "```",
+    "",
+    "## Audit Packet",
+    "",
+    "```json",
+    JSON.stringify(result, null, 2),
+    "```",
+    "",
+  ].join("\n");
+  const doc = await vscode.workspace.openTextDocument({
+    content: body,
+    language: "markdown"
+  });
+  await vscode.window.showTextDocument(doc, { preview: false });
 }
 
 async function openGraphExplorer() {
@@ -1123,6 +1159,7 @@ function renderSidebarHtml(status, hasWorkspace, mcpStatus) {
       <button data-command="adaptiveKg.rebuildWorkspace" data-refresh="true">${escapeHtml(L.rebuildWorkspace)}</button>
       <button data-command="adaptiveKg.queryWorkspace">${escapeHtml(L.queryWorkspace)}</button>
       <button data-command="adaptiveKg.openGraphExplorer">${escapeHtml(L.openExplorer)}</button>
+      <button data-command="adaptiveKg.prepareGraphAudit">${escapeHtml(L.prepareAudit)}</button>
       <button data-command="adaptiveKg.showGraphStatus" data-refresh="true">${escapeHtml(L.showStatus)}</button>
       <button data-command="adaptiveKg.enableCodexMcp" data-refresh="true">${escapeHtml(L.enableMcp)}</button>
       <button data-command="adaptiveKg.uninstallAgentMcp" data-refresh="true">${escapeHtml(L.uninstallMcp)}</button>

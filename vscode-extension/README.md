@@ -48,6 +48,15 @@ The graph explorer reads `.adaptive_kg/nodes.jsonl` and `edges.jsonl`, then lets
 you search symbols/files, filter node and edge types, inspect related edges, and
 open source locations from graph nodes.
 
+Generated artifacts and result directories are intentionally excluded from the
+main KG, but they are still discoverable through `.adaptive_kg/IGNORED_ARTIFACTS.md`.
+Use that file when the user asks about eval outputs, generated reports, or build
+products that should not pollute code-structure retrieval.
+
+Use `Adaptive KG: Prepare LLM Graph Audit` to open a local audit packet for the
+current graph. The command does not call a model API; the user or agent can
+choose whether to send the packet to an LLM for manual graph review.
+
 Use `Adaptive KG: Rebuild Workspace Graph` only when you intentionally want to
 discard the old graph vectors and rebuild the repo with the current embedding
 settings. Normal indexing stays incremental.

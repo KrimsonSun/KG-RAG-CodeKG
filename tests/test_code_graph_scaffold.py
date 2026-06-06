@@ -168,6 +168,28 @@ def test_code_graph_indexes_symbols_and_updates_in_place(tmp_path: Path) -> None
     assert target_after.memory.n_obs > n_before
 
 
+def test_index_ignores_artifacts_but_exports_artifact_manifest(tmp_path: Path) -> None:
+    _write_sample_repo(tmp_path)
+    outputs = tmp_path / "Evaluation" / "outputs" / "experiment"
+    outputs.mkdir(parents=True)
+    (outputs / "summary.json").write_text('{"score": 0.9}\n', encoding="utf-8")
+
+    indexer = CodeGraphIndexer()
+    indexer.index(tmp_path)
+    external_ids = {
+        node.metadata.get("external_id")
+        for node in indexer.graph.nodes.values()
+    }
+    assert "file:Evaluation/outputs/experiment/summary.json" not in external_ids
+
+    out_dir = tmp_path / ".adaptive_kg"
+    manifest = export_agent_graph(indexer.graph, tmp_path, out_dir)
+    assert manifest["files"]["ignored_artifacts"] == "IGNORED_ARTIFACTS.md"
+    ignored = (out_dir / "IGNORED_ARTIFACTS.md").read_text(encoding="utf-8")
+    assert "Evaluation/outputs" in ignored
+    assert "summary.json" not in ignored
+
+
 def test_incremental_index_removes_deleted_and_stale_symbols(tmp_path: Path) -> None:
     src = tmp_path / "pkg"
     src.mkdir()

@@ -8,30 +8,7 @@ from pathlib import Path
 
 from .ema import cosine
 from .encoder import HashingTextEncoder, TextEncoder, code_tokens
-
-DEFAULT_IGNORE_DIRS = {
-    ".git",
-    ".claude",
-    ".cache",
-    ".adaptive_kg",
-    ".mypy_cache",
-    ".next",
-    ".pytest_cache",
-    ".ruff_cache",
-    ".turbo",
-    ".venv",
-    "__pycache__",
-    "cache",
-    "coverage",
-    "dist",
-    "build",
-    "logs",
-    "node_modules",
-    "out",
-    "output",
-    "outputs",
-    "results",
-}
+from .ignore_rules import DEFAULT_IGNORE_DIRS, load_ignore_rules
 
 
 @dataclass
@@ -97,16 +74,19 @@ class FlatVectorChunkRetriever:
 
 def _chunks_from_root(root: str | Path, *, max_lines: int) -> list[Chunk]:
     root_path = Path(root)
+    ignore_rules = load_ignore_rules(root_path)
     chunks: list[Chunk] = []
     paths: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root_path):
         dirnames[:] = [
             name for name in dirnames
-            if name not in DEFAULT_IGNORE_DIRS and not name.startswith(".codex")
+            if not ignore_rules.ignores(Path(dirpath) / name, is_dir=True)
         ]
         base = Path(dirpath)
         for filename in filenames:
             path = base / filename
+            if ignore_rules.ignores(path, is_dir=False):
+                continue
             if path.suffix in {".py", ".md", ".txt", ".toml", ".yaml", ".yml", ".json", ".js", ".jsx", ".cjs", ".mjs", ".ts", ".tsx", ".java"}:
                 paths.append(path)
     for path in sorted(paths):
