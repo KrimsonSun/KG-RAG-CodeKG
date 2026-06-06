@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 
 from .agent_export import export_agent_graph
 from .code_graph import CodeGraphIndexer, IndexStats
+from .code_quality import evaluate_code_quality
 from .encoder import TextEncoder, create_text_encoder, encoder_profile
 from .graph import InMemoryKG, KGEdge, KGNode
 from .retriever import GraphRetriever, RetrievalHit
@@ -282,6 +283,52 @@ class KGService:
             "manifest": manifest,
         }
 
+    def code_quality(
+        self,
+        *,
+        root: str | Path,
+        paths: list[str | Path] | None = None,
+        max_file_bytes: int = 512_000,
+        max_issues: int = 100,
+    ) -> dict[str, Any]:
+        return evaluate_code_quality(
+            root,
+            paths=paths,
+            max_file_bytes=max_file_bytes,
+            max_issues=max_issues,
+        )
+
+    def graph_audit(
+        self,
+        *,
+        root: str | Path,
+        graph_path: str | Path | None = None,
+        max_items: int = 50,
+    ) -> dict[str, Any]:
+        root_path = Path(root).resolve()
+        graph_file = _graph_path(root_path, graph_path)
+        if not graph_file.exists():
+            return {
+                "root": str(root_path),
+                "graph_path": str(graph_file),
+                "graph_exists": False,
+                "issues": [{"category": "missing_graph", "message": "Graph file does not exist. Run adaptive_kg_index first."}],
+                "llm_review_prompt": "Run adaptive_kg_index before auditing this repository graph.",
+            }
+        graph = self._load_graph(graph_file)
+        issues = _graph_audit_issues(graph, max_items=max_items)
+        return {
+            "root": str(root_path),
+            "graph_path": str(graph_file),
+            "graph_exists": True,
+            "nodes": len(graph.nodes),
+            "edges": len(graph.edges),
+            "issues_count": len(issues),
+            "issues": issues[:max_items],
+            "truncated_issues": max(0, len(issues) - max_items),
+            "llm_review_prompt": _graph_audit_prompt(issues[:max_items]),
+        }
+
     def _status_embedding_profile(self, graph_path: Path) -> dict[str, Any] | None:
         if not graph_path.exists():
             return None
@@ -366,6 +413,19 @@ def make_handler(service: KGService) -> type[BaseHTTPRequestHandler]:
                     result = service.summary(root=payload.get("root"), graph_path=payload.get("graph_path"))
                 elif parsed.path == "/v1/status":
                     result = service.status(root=payload["root"], graph_path=payload.get("graph_path"))
+                elif parsed.path == "/v1/quality":
+                    result = service.code_quality(
+                        root=payload["root"],
+                        paths=payload.get("paths"),
+                        max_file_bytes=int(payload.get("max_file_bytes", 512_000)),
+                        max_issues=int(payload.get("max_issues", 100)),
+                    )
+                elif parsed.path == "/v1/graph_audit":
+                    result = service.graph_audit(
+                        root=payload["root"],
+                        graph_path=payload.get("graph_path"),
+                        max_items=int(payload.get("max_items", 50)),
+                    )
                 else:
                     self._send_json({"error": "not found", "path": parsed.path}, HTTPStatus.NOT_FOUND)
                     return
@@ -672,6 +732,81 @@ def _edge_payload(graph: InMemoryKG, edge: KGEdge) -> dict[str, Any]:
         "confidence": edge.confidence,
         "metadata": _public_metadata(edge.metadata),
     }
+
+
+def _graph_audit_issues(graph: InMemoryKG, *, max_items: int) -> list[dict[str, Any]]:
+    incoming: dict[str, list[KGEdge]] = {}
+    outgoing: dict[str, list[KGEdge]] = {}
+    for edge in graph.edges.values():
+        outgoing.setdefault(edge.src, []).append(edge)
+        incoming.setdefault(edge.dst, []).append(edge)
+
+    issues: list[dict[str, Any]] = []
+    for node in sorted(graph.nodes.values(), key=lambda item: (item.type, item.name))[: max_items * 20]:
+        in_edges = incoming.get(node.id, [])
+        out_edges = outgoing.get(node.id, [])
+        payload = {
+            "node": node.name,
+            "type": node.type,
+            "path": node.metadata.get("path"),
+            "line": node.metadata.get("start"),
+            "external_id": node.metadata.get("external_id"),
+        }
+        if node.type == "ParseError":
+            issues.append({
+                "category": "parse_error",
+                "severity": "high",
+                "message": "A source file could not be parsed, so symbol/edge extraction may be incomplete.",
+                **payload,
+            })
+        if node.type in {"Class", "Function", "Method", "Variable"}:
+            if not any(edge.type == "DEFINES" for edge in in_edges):
+                issues.append({
+                    "category": "missing_defines_edge",
+                    "severity": "medium",
+                    "message": "Symbol node has no incoming DEFINES edge from a file or parent symbol.",
+                    **payload,
+                })
+            if not node.metadata.get("path") or node.metadata.get("start") is None:
+                issues.append({
+                    "category": "missing_source_location",
+                    "severity": "medium",
+                    "message": "Symbol node is missing a concrete source path or line for verification.",
+                    **payload,
+                })
+        if node.type == "File" and not any(edge.type == "CONTAINS" for edge in in_edges):
+            issues.append({
+                "category": "file_not_attached_to_repo",
+                "severity": "medium",
+                "message": "File node has no incoming CONTAINS edge from the repository node.",
+                **payload,
+            })
+        if node.type not in {"Repository", "Module", "Type"} and not in_edges and not out_edges:
+            issues.append({
+                "category": "isolated_node",
+                "severity": "low",
+                "message": "Node has no incident edges and may be unreachable during graph expansion.",
+                **payload,
+            })
+    issues.sort(key=lambda item: ({"high": 0, "medium": 1, "low": 2}.get(item["severity"], 3), item["category"], item.get("path") or ""))
+    return issues
+
+
+def _graph_audit_prompt(issues: list[dict[str, Any]]) -> str:
+    if not issues:
+        return (
+            "Adaptive KG graph audit found no obvious structural issues. For high-stakes answers, "
+            "still verify the top retrieved source snippets before making changes."
+        )
+    lines = [
+        "Review these Adaptive KG graph audit candidates before trusting broad repo conclusions.",
+        "Use adaptive_kg_query and targeted source reads to verify whether each item is a real graph defect.",
+        "If a graph fact is missing or stale, queue it with adaptive_kg_propose_update instead of editing generated files.",
+    ]
+    for issue in issues[:12]:
+        loc = f"{issue.get('path') or '?'}:{issue.get('line') or '?'}"
+        lines.append(f"- {issue['severity']} {issue['category']} {issue.get('type')} {issue.get('node')} at {loc}: {issue['message']}")
+    return "\n".join(lines)
 
 
 def _public_metadata(metadata: dict[str, Any]) -> dict[str, Any]:

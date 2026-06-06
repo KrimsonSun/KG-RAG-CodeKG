@@ -36,13 +36,16 @@ const I18N = {
     openExplorer: "Open Graph Explorer",
     showStatus: "Show Graph Status",
     enableMcp: "Configure Agent MCP",
+    uninstallMcp: "Uninstall Agent MCP",
     openProtocol: "Open Agent Protocol",
     reviewUpdates: "Review Pending Updates",
     nodeTypes: "Node types",
     noTypes: "Index the workspace to populate graph types.",
     noWorkspace: "Open a workspace folder to use Adaptive KG.",
     chooseAgent: "Choose an agent MCP config",
+    chooseAgentToUninstall: "Choose an agent MCP config to uninstall",
     mcpEnabled: "Adaptive KG MCP configured for {agent}. Restart the agent or open a new session to expose adaptive_kg_* tools.",
+    mcpUninstalled: "Adaptive KG MCP removed for {agent}. Restart the agent or open a new session to unload adaptive_kg_* tools.",
     mcpAlreadyConfigured: "Adaptive KG MCP is already configured for {agent}.",
     mcpOtherAgentsConfigured: "Adaptive KG MCP is already configured for {agents}. Configure it for {agent} too?",
     rewriteMcp: "Rewrite Config",
@@ -51,7 +54,8 @@ const I18N = {
     notConfigured: "Not configured",
     rebuildConfirm: "Rebuild the entire Adaptive KG graph for this workspace? This discards the old graph vectors and re-indexes with the current embedding settings.",
     rebuildConfirmAction: "Rebuild Graph",
-    mcpWriteFailed: "Could not write MCP config"
+    mcpWriteFailed: "Could not write MCP config",
+    mcpRemoveFailed: "Could not remove MCP config"
   },
   "zh-CN": {
     openWorkspace: "请先打开一个工作区文件夹再使用 Adaptive KG。",
@@ -80,13 +84,16 @@ const I18N = {
     openExplorer: "打开图浏览器",
     showStatus: "显示图状态",
     enableMcp: "配置 Agent MCP",
+    uninstallMcp: "卸载 Agent MCP",
     openProtocol: "打开 Agent 协议",
     reviewUpdates: "查看待处理更新",
     nodeTypes: "节点类型",
     noTypes: "索引工作区后会显示图类型。",
     noWorkspace: "打开一个工作区文件夹后即可使用 Adaptive KG。",
     chooseAgent: "选择要写入的 Agent MCP 配置",
+    chooseAgentToUninstall: "选择要卸载的 Agent MCP 配置",
     mcpEnabled: "已为 {agent} 配置 Adaptive KG MCP。请重启该 Agent 或新开会话，才能暴露 adaptive_kg_* 工具。",
+    mcpUninstalled: "已移除 {agent} 的 Adaptive KG MCP。请重启该 Agent 或新开会话，才能卸载 adaptive_kg_* 工具。",
     mcpAlreadyConfigured: "{agent} 已经配置过 Adaptive KG MCP。",
     mcpOtherAgentsConfigured: "当前已经为 {agents} 配置过 Adaptive KG MCP。还要为 {agent} 配置吗？",
     rewriteMcp: "重新写入配置",
@@ -95,7 +102,8 @@ const I18N = {
     notConfigured: "未配置",
     rebuildConfirm: "要完整重建当前工作区的 Adaptive KG 图吗？这会丢弃旧图向量，并用当前 embedding 设置重新索引。",
     rebuildConfirmAction: "重建整图",
-    mcpWriteFailed: "无法写入 MCP 配置"
+    mcpWriteFailed: "无法写入 MCP 配置",
+    mcpRemoveFailed: "无法移除 MCP 配置"
   }
 };
 
@@ -114,6 +122,7 @@ function activate(context) {
     vscode.commands.registerCommand("adaptiveKg.rebuildWorkspace", rebuildWorkspace),
     vscode.commands.registerCommand("adaptiveKg.queryWorkspace", queryWorkspace),
     vscode.commands.registerCommand("adaptiveKg.enableCodexMcp", enableCodexMcp),
+    vscode.commands.registerCommand("adaptiveKg.uninstallAgentMcp", uninstallAgentMcp),
     vscode.commands.registerCommand("adaptiveKg.showGraphStatus", showGraphStatus),
     vscode.commands.registerCommand("adaptiveKg.openGraphExplorer", openGraphExplorer),
     vscode.commands.registerCommand("adaptiveKg.openAgentProtocol", openAgentProtocol),
@@ -362,13 +371,65 @@ async function enableCodexMcp() {
 
   try {
     const configPath = writeMcpConfig(picked.agent, server);
+    const instructionPaths = writeAgentInstructions(workspace.fsPath, picked.agent);
     output.appendLine(`Wrote ${picked.agent.label} MCP config: ${configPath}`);
+    for (const instructionPath of instructionPaths) {
+      output.appendLine(`Wrote ${picked.agent.label} repo-memory instruction: ${instructionPath}`);
+    }
     output.appendLine(`Adaptive KG MCP PYTHONPATH=${pythonPathEnv}`);
     output.appendLine("Adaptive KG MCP uses the host agent session; no model API key is required.");
     output.show(true);
     vscode.window.showInformationMessage(t("mcpEnabled").replace("{agent}", picked.agent.label));
   } catch (error) {
     vscode.window.showErrorMessage(`${t("mcpWriteFailed")}: ${error.message}`);
+  }
+}
+
+async function uninstallAgentMcp() {
+  const workspace = pickWorkspace();
+  if (!workspace) return;
+  const agents = mcpAgentOptions(workspace.fsPath);
+  const configuredAgents = agents.filter((agent) => isAgentMcpConfigured(agent) || hasAgentInstructions(workspace.fsPath, agent));
+  if (!configuredAgents.length) {
+    vscode.window.showInformationMessage(t("mcpMissing"));
+    return;
+  }
+  const picked = await vscode.window.showQuickPick(
+    [
+      {
+        label: "All configured agents",
+        description: "Remove Adaptive KG MCP from every configured target",
+        detail: configuredAgents.map((agent) => agent.label).join(", "),
+        allAgents: configuredAgents
+      },
+      ...configuredAgents.map((agent) => ({
+      label: agent.label,
+      description: agent.scope,
+      detail: agent.configPath,
+      agent
+      }))
+    ],
+    { title: t("chooseAgentToUninstall"), placeHolder: "Codex / Claude Code / Cursor / Antigravity" }
+  );
+  if (!picked) return;
+  try {
+    const targets = picked.allAgents || [picked.agent];
+    for (const agent of targets) {
+      const removedConfig = removeMcpConfig(agent);
+      const removedInstructions = removeAgentInstructions(workspace.fsPath, agent);
+      if (removedConfig) {
+        output.appendLine(`Removed ${agent.label} MCP config: ${agent.configPath}`);
+      }
+      for (const instructionPath of removedInstructions) {
+        output.appendLine(`Removed ${agent.label} repo-memory instruction: ${instructionPath}`);
+      }
+    }
+    output.show(true);
+    vscode.window.showInformationMessage(
+      t("mcpUninstalled").replace("{agent}", picked.allAgents ? "all configured agents" : picked.agent.label)
+    );
+  } catch (error) {
+    vscode.window.showErrorMessage(`${t("mcpRemoveFailed")}: ${error.message}`);
   }
 }
 
@@ -1064,6 +1125,7 @@ function renderSidebarHtml(status, hasWorkspace, mcpStatus) {
       <button data-command="adaptiveKg.openGraphExplorer">${escapeHtml(L.openExplorer)}</button>
       <button data-command="adaptiveKg.showGraphStatus" data-refresh="true">${escapeHtml(L.showStatus)}</button>
       <button data-command="adaptiveKg.enableCodexMcp" data-refresh="true">${escapeHtml(L.enableMcp)}</button>
+      <button data-command="adaptiveKg.uninstallAgentMcp" data-refresh="true">${escapeHtml(L.uninstallMcp)}</button>
       <button data-command="adaptiveKg.openAgentProtocol">${escapeHtml(L.openProtocol)}</button>
       <button data-command="adaptiveKg.reviewPendingUpdates" data-refresh="true">${escapeHtml(L.reviewUpdates)}</button>
     </div>
@@ -1121,37 +1183,70 @@ function mcpAgentOptions(workspaceRoot) {
       label: "Codex (user/global)",
       scope: "user ~/.codex/config.toml · recommended",
       configPath: path.join(userHomeDir(), ".codex", "config.toml"),
-      format: "codexToml"
-    },
-    {
-      id: "codex-workspace",
-      label: "Codex (workspace)",
-      scope: "workspace .codex/config.toml",
-      configPath: path.join(workspaceRoot, ".codex", "config.toml"),
-      format: "codexToml"
+      format: "codexToml",
+      instructionFiles: [path.join(workspaceRoot, "AGENTS.md")]
     },
     {
       id: "claude-code",
       label: "Claude Code",
       scope: "project .mcp.json",
       configPath: path.join(workspaceRoot, ".mcp.json"),
-      format: "mcpJson"
+      format: "mcpJson",
+      instructionFiles: [path.join(workspaceRoot, "CLAUDE.md")]
     },
     {
-      id: "cursor",
-      label: "Cursor",
-      scope: "workspace .cursor/mcp.json",
-      configPath: path.join(workspaceRoot, ".cursor", "mcp.json"),
-      format: "mcpJson"
+      id: "cursor-user",
+      label: "Cursor (user/global)",
+      scope: "user ~/.cursor/mcp.json",
+      configPath: path.join(userHomeDir(), ".cursor", "mcp.json"),
+      format: "mcpJson",
+      instructionFiles: [path.join(workspaceRoot, ".cursor", "rules", "adaptive-kg-rag.mdc")]
     },
     {
       id: "antigravity",
-      label: "Antigravity",
+      label: "Antigravity (user/global)",
       scope: "user ~/.gemini/antigravity/mcp_config.json",
       configPath: path.join(userHomeDir(), ".gemini", "antigravity", "mcp_config.json"),
-      format: "mcpJson"
+      format: "mcpJson",
+      instructionFiles: [path.join(workspaceRoot, "GEMINI.md")]
     }
   ];
+}
+
+const AGENT_INSTRUCTION_START = "<!-- ADAPTIVE_KG_AGENT_INSTRUCTIONS_START -->";
+const AGENT_INSTRUCTION_END = "<!-- ADAPTIVE_KG_AGENT_INSTRUCTIONS_END -->";
+
+const AGENT_INSTRUCTION_BODY = `When Adaptive KG MCP tools are available, use them as the default repo-memory path:
+
+- Start repository-understanding, architecture, navigation, and change-planning tasks with \`adaptive_kg_status\`.
+- If the graph is missing or stale, run \`adaptive_kg_index\` before relying on graph results.
+- Prefer \`adaptive_kg_query\` to retrieve compact file/symbol/edge context instead of reading broad source files into the LLM context.
+- Only open source files after the graph identifies the likely paths or symbols, and read the smallest snippets needed to verify missing details.
+- If graph evidence is missing, stale, or contradicted by source inspection, say so and fall back to direct code search.
+- Use \`adaptive_kg_propose_update\` for useful agent-discovered graph facts rather than editing generated graph files directly.`;
+
+function instructionBlockFor(filePath) {
+  if (filePath.endsWith(".mdc")) {
+    return [
+      "---",
+      "description: Prefer Adaptive KG repo memory before broad source reads",
+      "alwaysApply: true",
+      "---",
+      "",
+      AGENT_INSTRUCTION_START,
+      AGENT_INSTRUCTION_BODY,
+      AGENT_INSTRUCTION_END,
+      ""
+    ].join("\n");
+  }
+  return [
+    AGENT_INSTRUCTION_START,
+    "## Adaptive KG Repo Memory",
+    "",
+    AGENT_INSTRUCTION_BODY,
+    AGENT_INSTRUCTION_END,
+    ""
+  ].join("\n");
 }
 
 function writeMcpConfig(agent, server) {
@@ -1178,6 +1273,28 @@ function writeMcpConfig(agent, server) {
   return agent.configPath;
 }
 
+function removeMcpConfig(agent) {
+  if (!fs.existsSync(agent.configPath)) {
+    return false;
+  }
+  if (agent.format === "codexToml") {
+    const existing = fs.readFileSync(agent.configPath, "utf8");
+    const next = removeTomlSection(existing, "mcp_servers.adaptive_kg");
+    fs.writeFileSync(agent.configPath, next.trim() ? `${next.trimEnd()}\n` : "", "utf8");
+    return existing !== next;
+  }
+  const existing = readJsonFile(agent.configPath);
+  if (!existing?.mcpServers?.adaptive_kg) {
+    return false;
+  }
+  delete existing.mcpServers.adaptive_kg;
+  if (Object.keys(existing.mcpServers).length === 0) {
+    delete existing.mcpServers;
+  }
+  fs.writeFileSync(agent.configPath, `${JSON.stringify(existing, null, 2)}\n`, "utf8");
+  return true;
+}
+
 function writeMcpJsonConfig(configPath, server) {
   fs.mkdirSync(path.dirname(configPath), { recursive: true });
   const existing = readJsonFile(configPath);
@@ -1194,6 +1311,54 @@ function writeMcpJsonConfig(configPath, server) {
     }
   };
   fs.writeFileSync(configPath, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+}
+
+function writeAgentInstructions(workspaceRoot, agent) {
+  const paths = agent.instructionFiles || [];
+  const written = [];
+  for (const filePath of paths) {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    const existing = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : "";
+    const withoutOld = removeMarkedInstructionBlock(existing);
+    const separator = withoutOld.trim() ? "\n\n" : "";
+    const next = `${withoutOld.trimEnd()}${separator}${instructionBlockFor(filePath)}`;
+    fs.writeFileSync(filePath, next, "utf8");
+    written.push(filePath);
+  }
+  return written;
+}
+
+function removeAgentInstructions(workspaceRoot, agent) {
+  const paths = agent.instructionFiles || [];
+  const removed = [];
+  for (const filePath of paths) {
+    if (!fs.existsSync(filePath)) {
+      continue;
+    }
+    const existing = fs.readFileSync(filePath, "utf8");
+    const next = removeMarkedInstructionBlock(existing).trimEnd();
+    if (next === existing.trimEnd()) {
+      continue;
+    }
+    fs.writeFileSync(filePath, next ? `${next}\n` : "", "utf8");
+    removed.push(filePath);
+  }
+  return removed;
+}
+
+function hasAgentInstructions(workspaceRoot, agent) {
+  return (agent.instructionFiles || []).some((filePath) => {
+    if (!fs.existsSync(filePath)) {
+      return false;
+    }
+    return fs.readFileSync(filePath, "utf8").includes(AGENT_INSTRUCTION_START);
+  });
+}
+
+function removeMarkedInstructionBlock(text) {
+  const start = escapeRegExp(AGENT_INSTRUCTION_START);
+  const end = escapeRegExp(AGENT_INSTRUCTION_END);
+  return text.replace(new RegExp(`\\n?${start}[\\s\\S]*?${end}\\n?`, "g"), "\n").trimEnd();
 }
 
 function readMcpStatus(workspaceRoot) {
@@ -1221,6 +1386,15 @@ function isAgentMcpConfigured(agent) {
   } catch (_error) {
     return false;
   }
+}
+
+function removeTomlSection(text, sectionName) {
+  const escaped = escapeRegExp(sectionName);
+  return text.replace(new RegExp(`\\n?\\[${escaped}\\]\\n[\\s\\S]*?(?=\\n\\[|\\Z)`, "g"), "\n").trimEnd();
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function readJsonFile(filePath) {

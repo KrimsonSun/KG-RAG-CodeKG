@@ -13,9 +13,15 @@ from adaptive_kg.api import KGService
 
 INSTRUCTIONS = (
     "Adaptive KG provides a persistent repo knowledge graph for coding agents. "
-    "Use adaptive_kg_index before relying on graph results for a workspace. "
-    "Use adaptive_kg_query to retrieve file/symbol/edge context. Use "
-    "adaptive_kg_propose_update for agent-discovered graph facts; do not edit "
+    "For repository-understanding, code navigation, architecture, and change-planning "
+    "tasks, prefer the graph before reading broad source files: call adaptive_kg_status, "
+    "then adaptive_kg_index if the graph is missing or stale, then adaptive_kg_query "
+    "with a compact top_k/hops budget. Use returned file paths, symbols, and edges to "
+    "identify the smallest source snippets that still need direct inspection. Only fall "
+    "back to broad file reads when graph evidence is missing, stale, or contradictory. "
+    "For high-impact changes or suspicious results, call adaptive_kg_graph_audit and let "
+    "the host LLM review the audit candidates against targeted source reads. "
+    "Use adaptive_kg_propose_update for agent-discovered graph facts; do not edit "
     "generated graph files directly."
 )
 
@@ -32,6 +38,8 @@ class AdaptiveKGMCPServer:
             "adaptive_kg_summary": self._tool_summary,
             "adaptive_kg_status": self._tool_status,
             "adaptive_kg_pending_updates": self._tool_pending_updates,
+            "adaptive_kg_code_quality": self._tool_code_quality,
+            "adaptive_kg_graph_audit": self._tool_graph_audit,
         }
 
     def handle(self, message: dict[str, Any]) -> dict[str, Any] | None:
@@ -125,6 +133,21 @@ class AdaptiveKGMCPServer:
             root=self._root(args),
             graph_path=args.get("graph_path"),
             limit=int(args.get("limit", 50)),
+        )
+
+    def _tool_code_quality(self, args: dict[str, Any]) -> dict[str, Any]:
+        return self.service.code_quality(
+            root=self._root(args),
+            paths=args.get("paths"),
+            max_file_bytes=int(args.get("max_file_bytes", 512_000)),
+            max_issues=int(args.get("max_issues", 100)),
+        )
+
+    def _tool_graph_audit(self, args: dict[str, Any]) -> dict[str, Any]:
+        return self.service.graph_audit(
+            root=self._root(args),
+            graph_path=args.get("graph_path"),
+            max_items=int(args.get("max_items", 50)),
         )
 
 
@@ -311,6 +334,35 @@ def _tool_schemas() -> list[dict[str, Any]]:
                     "root": root_prop,
                     "graph_path": graph_path_prop,
                     "limit": {"type": "integer", "default": 50},
+                },
+            },
+        },
+        {
+            "name": "adaptive_kg_code_quality",
+            "description": "Score Python code quality with static syntax, structure, loop, nesting, and security checks.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": root_prop,
+                    "paths": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional files or directories to evaluate relative to root.",
+                    },
+                    "max_file_bytes": {"type": "integer", "default": 512000},
+                    "max_issues": {"type": "integer", "default": 100},
+                },
+            },
+        },
+        {
+            "name": "adaptive_kg_graph_audit",
+            "description": "Produce an LLM-reviewable audit packet for graph health, missing edges, parse errors, and stale-looking graph facts.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": root_prop,
+                    "graph_path": {"type": "string"},
+                    "max_items": {"type": "integer", "default": 50},
                 },
             },
         },

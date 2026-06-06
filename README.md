@@ -93,27 +93,26 @@ MCP 工具暴露出去，让这些 Agent 在需要 repo context 时来查询。
 `adaptive-kg-mcp --root .` is a generic stdio MCP process. The VS Code extension
 can write MCP config for multiple agents from one dropdown:
 
-- Codex user/global config: `~/.codex/config.toml` (recommended for exposing tools in new Codex sessions)
-- Codex workspace config: `.codex/config.toml` (project-scoped fallback)
+- Codex user/global config: `~/.codex/config.toml`
 - Claude Code project config: `.mcp.json`
-- Cursor workspace config: `.cursor/mcp.json`
+- Cursor user/global config: `~/.cursor/mcp.json`
 - Antigravity user config: `~/.gemini/antigravity/mcp_config.json`
 
 也就是说，一键配置不是 Codex 专属能力；Codex 只是第一个接入目标。现在的设计是从
 VS Code 里选择 Agent，然后把同一个 Adaptive KG MCP server 写进对应工具的 MCP
 配置文件。
 
-Codex can use either user/global config or workspace config. The user/global
-path is the safer default when the goal is "start a new Codex session and see
-`adaptive_kg_*` tools exposed." Workspace config is useful when you want the MCP
-server definition to live with a specific repo, but the already-running agent may
-not hot-load it. Restart the agent or open a new session after writing config.
+The extension also writes a small agent instruction block for the selected
+target: `AGENTS.md` for Codex, `CLAUDE.md` for Claude Code, a Cursor rule under
+`.cursor/rules/`, or `GEMINI.md` for Antigravity/Gemini-style agents. The
+instruction tells the agent to prefer `adaptive_kg_status` / `adaptive_kg_query`
+for repo understanding and only read direct source snippets when graph evidence
+is missing or needs verification.
 
-For project-scoped configs such as Claude Code and Cursor, each new repo normally
-needs its own MCP config because the tool should point at that repo's KG state.
-Antigravity currently uses a user-level MCP config file, so it is closer to
-"configure once, reuse from the agent," depending on how Antigravity launches
-stdio MCP servers for a project.
+After writing config, restart the agent or open a new session so the runtime can
+expose `adaptive_kg_*` tools. Use `Adaptive KG: Uninstall Agent MCP` to remove
+the managed MCP entry and the managed instruction block from one target or all
+configured targets.
 
 对用户来说可以这么理解：项目级配置通常是“每个仓库配置一次”，这样 Agent 查询的就是
 当前仓库的 `.adaptive_kg/`；用户级配置更像“这台机器配置一次”。VS Code 插件会在写入前
