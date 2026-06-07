@@ -1,0 +1,680 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Adaptive KG-RAG Promo</title>
+  <style>
+    :root {
+      --bg: #0f140e;
+      --panel: #171f14;
+      --panel-2: #1e2a18;
+      --line: rgba(199, 243, 107, 0.28);
+      --line-soft: rgba(238, 242, 220, 0.12);
+      --text: #eef2dc;
+      --muted: #aeb79a;
+      --green: #c7f36b;
+      --mint: #72d6a1;
+      --blue: #83b4ff;
+      --orange: #e09164;
+      --danger-bg: #291b17;
+      --blue-bg: #151f33;
+      --font: "Avenir Next", "SF Pro Display", "Segoe UI", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+    }
+
+    .poster {
+      position: relative;
+      width: 1400px;
+      min-height: 3600px;
+      overflow: hidden;
+      padding: 76px 88px 72px;
+      background:
+        radial-gradient(circle at 84% 4%, rgba(199, 243, 107, 0.18), transparent 270px),
+        radial-gradient(circle at 8% 18%, rgba(114, 214, 161, 0.12), transparent 320px),
+        radial-gradient(circle at 90% 58%, rgba(131, 180, 255, 0.12), transparent 340px),
+        linear-gradient(180deg, #10170f 0%, #111811 38%, #0f1517 100%);
+    }
+
+    .grain {
+      position: absolute;
+      inset: 0;
+      opacity: 0.23;
+      background-image:
+        linear-gradient(rgba(238, 242, 220, 0.035) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(238, 242, 220, 0.028) 1px, transparent 1px);
+      background-size: 32px 32px;
+      pointer-events: none;
+    }
+
+    .content {
+      position: relative;
+      z-index: 1;
+    }
+
+    .topline {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 54px;
+      color: var(--muted);
+      font-size: 22px;
+      letter-spacing: 0.02em;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+      font-weight: 800;
+      color: var(--green);
+    }
+
+    .mark {
+      width: 40px;
+      height: 40px;
+      border: 2px solid var(--green);
+      border-radius: 13px;
+      background:
+        radial-gradient(circle at 50% 50%, var(--green) 0 4px, transparent 5px),
+        radial-gradient(circle at 26% 28%, var(--mint) 0 4px, transparent 5px),
+        radial-gradient(circle at 72% 30%, var(--blue) 0 4px, transparent 5px),
+        radial-gradient(circle at 70% 72%, var(--orange) 0 4px, transparent 5px);
+      box-shadow: 0 0 40px rgba(199, 243, 107, 0.18);
+    }
+
+    h1 {
+      max-width: 1040px;
+      margin: 0;
+      color: var(--text);
+      font-size: 92px;
+      line-height: 0.95;
+      letter-spacing: -0.055em;
+      font-weight: 900;
+    }
+
+    .hero-accent {
+      color: var(--green);
+    }
+
+    .hero-subtitle {
+      max-width: 1030px;
+      margin: 34px 0 0;
+      color: #d9dfc7;
+      font-size: 34px;
+      line-height: 1.32;
+      letter-spacing: -0.02em;
+    }
+
+    .cn {
+      margin-top: 22px;
+      max-width: 1040px;
+      color: var(--muted);
+      font-size: 25px;
+      line-height: 1.5;
+    }
+
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      margin-top: 36px;
+    }
+
+    .badge {
+      padding: 13px 18px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: rgba(199, 243, 107, 0.08);
+      color: var(--green);
+      font-size: 20px;
+      font-weight: 800;
+    }
+
+    .section {
+      margin-top: 76px;
+    }
+
+    .section-title {
+      display: flex;
+      align-items: end;
+      justify-content: space-between;
+      gap: 28px;
+      margin-bottom: 26px;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: 46px;
+      letter-spacing: -0.04em;
+      line-height: 1.03;
+    }
+
+    .section-kicker {
+      color: var(--green);
+      font-size: 18px;
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: 0.16em;
+      margin-bottom: 10px;
+    }
+
+    .section-note {
+      max-width: 480px;
+      color: var(--muted);
+      font-size: 19px;
+      line-height: 1.35;
+      text-align: right;
+    }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 22px;
+    }
+
+    .card {
+      min-height: 330px;
+      padding: 30px;
+      border: 1px solid var(--line-soft);
+      border-radius: 30px;
+      background: rgba(23, 31, 20, 0.86);
+      box-shadow: 0 22px 60px rgba(0, 0, 0, 0.26);
+    }
+
+    .card.direct {
+      background: linear-gradient(180deg, rgba(41, 27, 23, 0.98), rgba(35, 27, 23, 0.88));
+      border-color: rgba(224, 145, 100, 0.46);
+    }
+
+    .card.flat {
+      background: linear-gradient(180deg, rgba(21, 31, 51, 0.98), rgba(21, 28, 43, 0.88));
+      border-color: rgba(131, 180, 255, 0.46);
+    }
+
+    .card.kg {
+      background: linear-gradient(180deg, rgba(28, 56, 40, 0.98), rgba(20, 35, 27, 0.92));
+      border-color: rgba(199, 243, 107, 0.58);
+    }
+
+    .card h3 {
+      margin: 0 0 12px;
+      font-size: 31px;
+      letter-spacing: -0.03em;
+    }
+
+    .card p {
+      margin: 0 0 22px;
+      color: var(--muted);
+      font-size: 20px;
+      line-height: 1.4;
+    }
+
+    .bullets {
+      display: grid;
+      gap: 13px;
+    }
+
+    .bullet {
+      display: flex;
+      gap: 11px;
+      color: #dce4c8;
+      font-size: 19px;
+      line-height: 1.3;
+    }
+
+    .dot {
+      flex: 0 0 auto;
+      width: 9px;
+      height: 9px;
+      margin-top: 9px;
+      border-radius: 999px;
+      background: var(--green);
+    }
+
+    .direct .dot {
+      background: var(--orange);
+    }
+
+    .flat .dot {
+      background: var(--blue);
+    }
+
+    .kg .dot {
+      background: var(--green);
+    }
+
+    .metric-grid {
+      display: grid;
+      grid-template-columns: 1.05fr 1.05fr 1fr;
+      gap: 22px;
+    }
+
+    .metric-card {
+      padding: 28px;
+      border-radius: 30px;
+      border: 1px solid var(--line);
+      background: rgba(238, 242, 220, 0.055);
+    }
+
+    .metric-label {
+      color: var(--muted);
+      font-size: 19px;
+      margin-bottom: 12px;
+    }
+
+    .metric-value {
+      color: var(--green);
+      font-size: 56px;
+      line-height: 1;
+      font-weight: 900;
+      letter-spacing: -0.055em;
+    }
+
+    .metric-small {
+      margin-top: 12px;
+      color: #d6dec4;
+      font-size: 19px;
+      line-height: 1.35;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      overflow: hidden;
+      border-radius: 26px;
+      background: rgba(238, 242, 220, 0.055);
+      border: 1px solid var(--line-soft);
+    }
+
+    th, td {
+      padding: 20px 22px;
+      border-bottom: 1px solid var(--line-soft);
+      color: #dce4c8;
+      font-size: 18px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      color: var(--green);
+      font-size: 16px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      background: rgba(199, 243, 107, 0.08);
+    }
+
+    tr:last-child td {
+      border-bottom: 0;
+    }
+
+    .num {
+      color: #ffffff;
+      font-weight: 900;
+      white-space: nowrap;
+    }
+
+    .green {
+      color: var(--green);
+    }
+
+    .pipeline {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 14px;
+      align-items: stretch;
+    }
+
+    .step {
+      position: relative;
+      min-height: 178px;
+      padding: 24px;
+      border: 1px solid var(--line);
+      border-radius: 26px;
+      background: rgba(23, 31, 20, 0.86);
+    }
+
+    .step-num {
+      color: var(--green);
+      font-size: 16px;
+      font-weight: 900;
+      letter-spacing: 0.1em;
+    }
+
+    .step-title {
+      margin-top: 16px;
+      color: var(--text);
+      font-size: 23px;
+      line-height: 1.08;
+      font-weight: 900;
+      letter-spacing: -0.03em;
+    }
+
+    .step-copy {
+      margin-top: 12px;
+      color: var(--muted);
+      font-size: 16px;
+      line-height: 1.36;
+    }
+
+    .split {
+      display: grid;
+      grid-template-columns: 0.98fr 1.02fr;
+      gap: 24px;
+    }
+
+    .spec-list {
+      display: grid;
+      gap: 14px;
+    }
+
+    .spec {
+      display: flex;
+      justify-content: space-between;
+      gap: 18px;
+      padding: 17px 20px;
+      border: 1px solid var(--line-soft);
+      border-radius: 18px;
+      background: rgba(238, 242, 220, 0.052);
+      font-size: 18px;
+    }
+
+    .spec span:first-child {
+      color: var(--muted);
+    }
+
+    .spec span:last-child {
+      max-width: 360px;
+      color: var(--text);
+      font-weight: 800;
+      text-align: right;
+    }
+
+    .callout {
+      padding: 34px;
+      border: 1px solid rgba(199, 243, 107, 0.42);
+      border-radius: 34px;
+      background:
+        linear-gradient(135deg, rgba(199, 243, 107, 0.14), rgba(114, 214, 161, 0.08)),
+        rgba(23, 31, 20, 0.88);
+    }
+
+    .callout h3 {
+      margin: 0 0 16px;
+      color: var(--green);
+      font-size: 32px;
+      letter-spacing: -0.03em;
+    }
+
+    .callout p {
+      margin: 0;
+      color: #dce4c8;
+      font-size: 21px;
+      line-height: 1.5;
+    }
+
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: end;
+      margin-top: 80px;
+      padding-top: 36px;
+      border-top: 1px solid var(--line-soft);
+      color: var(--muted);
+      font-size: 18px;
+    }
+
+    .footer strong {
+      color: var(--green);
+    }
+  </style>
+</head>
+<body>
+  <main class="poster">
+    <div class="grain"></div>
+    <div class="content">
+      <header>
+        <div class="topline">
+          <div class="brand"><span class="mark"></span> Adaptive KG-RAG</div>
+          <div>Local-first repo memory for coding agents</div>
+        </div>
+        <h1>Stop dumping repos into LLMs. <span class="hero-accent">Give agents a graph memory.</span></h1>
+        <p class="hero-subtitle">A VS Code + MCP toolkit that turns codebases into typed, inspectable knowledge graphs, then returns compact repo context for Codex, Claude Code, Cursor, Antigravity, and other coding agents.</p>
+        <p class="cn">不是把整个仓库硬塞进上下文，而是让模型先查询结构化代码图谱，再按需读取源码。目标是更少 token、更少噪音、更可审核的 repo understanding。</p>
+        <div class="badges">
+          <span class="badge">No API key by default</span>
+          <span class="badge">MCP-first</span>
+          <span class="badge">VS Code sidebar</span>
+          <span class="badge">Hash/KG offline mode</span>
+          <span class="badge">Optional embeddings</span>
+          <span class="badge">MIT beta</span>
+        </div>
+      </header>
+
+      <section class="section">
+        <div class="section-title">
+          <div>
+            <div class="section-kicker">Problem</div>
+            <h2>Three ways to feed repo context to an agent</h2>
+          </div>
+          <div class="section-note">The useful question is not "can the model read everything?" It is "can it find the right thing without wasting the context window?"</div>
+        </div>
+        <div class="cards">
+          <article class="card direct">
+            <h3>Direct LLM stuffing</h3>
+            <p>Push files, repo maps, or huge summaries straight into the prompt.</p>
+            <div class="bullets">
+              <div class="bullet"><span class="dot"></span><span>High prompt cost on medium and large repositories.</span></div>
+              <div class="bullet"><span class="dot"></span><span>Similar files and duplicated projects compete in context.</span></div>
+              <div class="bullet"><span class="dot"></span><span>Structure is implicit, so dependency reasoning is fragile.</span></div>
+            </div>
+          </article>
+          <article class="card flat">
+            <h3>Flat RAG</h3>
+            <p>Chunk files and retrieve text snippets with keyword or vector search.</p>
+            <div class="bullets">
+              <div class="bullet"><span class="dot"></span><span>Fast and simple baseline for local code search.</span></div>
+              <div class="bullet"><span class="dot"></span><span>Snippets do not know calls, imports, tests, or ownership.</span></div>
+              <div class="bullet"><span class="dot"></span><span>Harder for agents to audit why a result was selected.</span></div>
+            </div>
+          </article>
+          <article class="card kg">
+            <h3>Adaptive KG-RAG</h3>
+            <p>Index files, symbols, imports, calls, tests, and memory into a graph.</p>
+            <div class="bullets">
+              <div class="bullet"><span class="dot"></span><span>Returns source locations plus graph relationships.</span></div>
+              <div class="bullet"><span class="dot"></span><span>Budgeted subgraphs keep agent context targeted.</span></div>
+              <div class="bullet"><span class="dot"></span><span>Inspectable exports and MCP tools make it agent-friendly.</span></div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-title">
+          <div>
+            <div class="section-kicker">Snapshot</div>
+            <h2>What the beta already shows</h2>
+          </div>
+          <div class="section-note">Development benchmarks. Useful for direction and regressions, not final scientific claims.</div>
+        </div>
+        <div class="metric-grid">
+          <div class="metric-card">
+            <div class="metric-label">AutoArxiv detail reasoning</div>
+            <div class="metric-value">72.5%</div>
+            <div class="metric-small">Adaptive KG retrieval success on cleaned precise graph-derived questions.</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-label">KG context vs full repo stuffing</div>
+            <div class="metric-value">58k</div>
+            <div class="metric-small">Estimated KG prompt tokens vs 332k for full repo context on the same LLM test.</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-label">Large repo query</div>
+            <div class="metric-value">0.17s</div>
+            <div class="metric-small">Mean KG query time on VS Code and Django stress runs after caching fixes.</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-title">
+          <div>
+            <div class="section-kicker">Performance</div>
+            <h2>Latency comparison on real codebases</h2>
+          </div>
+          <div class="section-note">Lower query time is better. KG returns typed graph context, not just text chunks.</div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Workload</th>
+              <th>Graph Size</th>
+              <th>Cold Index</th>
+              <th>Warm Index</th>
+              <th>KG Query</th>
+              <th>Keyword</th>
+              <th>Flat</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><span class="num">Continue</span><br>AI coding extension</td>
+              <td>8174 nodes<br>13747 edges</td>
+              <td class="num">2.68s</td>
+              <td class="num">0.227s</td>
+              <td class="num green">0.018s</td>
+              <td>0.600s</td>
+              <td>0.025s</td>
+            </tr>
+            <tr>
+              <td><span class="num">Cline</span><br>agentic coding extension</td>
+              <td>12871 nodes<br>24749 edges</td>
+              <td class="num">3.81s</td>
+              <td class="num">0.380s</td>
+              <td class="num green">0.022s</td>
+              <td>0.775s</td>
+              <td>0.033s</td>
+            </tr>
+            <tr>
+              <td><span class="num">VS Code</span><br>large TS/JS repo</td>
+              <td>51644 nodes<br>78520 edges</td>
+              <td class="num">21.02s</td>
+              <td class="num">2.38s</td>
+              <td class="num green">0.171s</td>
+              <td>7.45s</td>
+              <td>0.250s</td>
+            </tr>
+            <tr>
+              <td><span class="num">Django</span><br>large Python repo</td>
+              <td>45855 nodes<br>74846 edges</td>
+              <td class="num">17.68s</td>
+              <td class="num">1.31s</td>
+              <td class="num green">0.168s</td>
+              <td>1.49s</td>
+              <td>0.053s</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="section">
+        <div class="section-title">
+          <div>
+            <div class="section-kicker">Pipeline</div>
+            <h2>How it works</h2>
+          </div>
+          <div class="section-note">The graph is local state. Agents query it through stable tools.</div>
+        </div>
+        <div class="pipeline">
+          <div class="step">
+            <div class="step-num">01</div>
+            <div class="step-title">Ignore noise</div>
+            <div class="step-copy">Skip build outputs, caches, node_modules, results, and repo-specific artifacts.</div>
+          </div>
+          <div class="step">
+            <div class="step-num">02</div>
+            <div class="step-title">Extract graph</div>
+            <div class="step-copy">Create typed nodes for files, symbols, modules, tests, docs, and memory.</div>
+          </div>
+          <div class="step">
+            <div class="step-num">03</div>
+            <div class="step-title">Update memory</div>
+            <div class="step-copy">Use adaptive EMA node memory with stable offline hashing by default.</div>
+          </div>
+          <div class="step">
+            <div class="step-num">04</div>
+            <div class="step-title">Pack context</div>
+            <div class="step-copy">Return budgeted graph slices instead of full graph dumps.</div>
+          </div>
+          <div class="step">
+            <div class="step-num">05</div>
+            <div class="step-title">Expose tools</div>
+            <div class="step-copy">Serve the same repo memory through VS Code, CLI, HTTP, and MCP.</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="split">
+          <div>
+            <div class="section-kicker">Integrations</div>
+            <h2>MCP-first, not API-key-first</h2>
+            <div class="cn">用户已经在 Codex、Claude Code、Cursor 或 Antigravity 里登录模型时，Adaptive KG 不需要再索要 LLM key。它只作为本地 MCP repo-memory 工具。</div>
+          </div>
+          <div class="spec-list">
+            <div class="spec"><span>Codex</span><span>~/.codex/config.toml + AGENTS.md</span></div>
+            <div class="spec"><span>Claude Code</span><span>.mcp.json + CLAUDE.md</span></div>
+            <div class="spec"><span>Cursor</span><span>~/.cursor/mcp.json + Cursor rule</span></div>
+            <div class="spec"><span>Antigravity</span><span>mcp_config.json + GEMINI.md</span></div>
+            <div class="spec"><span>Local API</span><span>/v1/index, /v1/query, /v1/status</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="split">
+          <div class="callout">
+            <h3>Default mode: Hash/KG</h3>
+            <p>Offline deterministic hashing keeps indexing cheap, private, and usable without a GPU or embedding API. Real embeddings are an optional quality mode, not a requirement for the first user experience.</p>
+          </div>
+          <div class="callout">
+            <h3>Honest beta limitations</h3>
+            <p>Large monorepos need sharding. Go and Ruby need stronger symbol extractors. Repeated sibling projects can confuse path disambiguation. Benchmarks are development snapshots, not final scientific claims.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-title">
+          <div>
+            <div class="section-kicker">Install</div>
+            <h2>Try it in VS Code</h2>
+          </div>
+          <div class="section-note">Install the VSIX, index a repo, configure your agent MCP, then open a fresh agent session.</div>
+        </div>
+        <div class="callout">
+          <h3>One command for local install</h3>
+          <p><strong>code --install-extension dist/adaptive-kg-rag-beta.vsix --force</strong></p>
+          <p style="margin-top: 18px;">After Marketplace release: <strong>code --install-extension &lt;publisher&gt;.adaptive-kg-rag</strong></p>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <div><strong>Adaptive KG-RAG</strong><br>MIT public beta</div>
+        <div>Repo graph first. Source snippets second. Less context waste.</div>
+      </footer>
+    </div>
+  </main>
+</body>
+</html>
