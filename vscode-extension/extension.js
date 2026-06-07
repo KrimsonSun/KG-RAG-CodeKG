@@ -1253,13 +1253,15 @@ function mcpAgentOptions(workspaceRoot) {
 const AGENT_INSTRUCTION_START = "<!-- ADAPTIVE_KG_AGENT_INSTRUCTIONS_START -->";
 const AGENT_INSTRUCTION_END = "<!-- ADAPTIVE_KG_AGENT_INSTRUCTIONS_END -->";
 
-const AGENT_INSTRUCTION_BODY = `When Adaptive KG MCP tools are available, use them as the default repo-memory path:
+const AGENT_INSTRUCTION_BODY = `When Adaptive KG MCP tools are available, use them as the default repo-memory path. Do not wait for the user to explicitly ask for repo memory.
 
-- Start repository-understanding, architecture, navigation, and change-planning tasks with \`adaptive_kg_status\`.
-- If the graph is missing or stale, run \`adaptive_kg_index\` before relying on graph results.
-- Prefer \`adaptive_kg_query\` to retrieve compact file/symbol/edge context instead of reading broad source files into the LLM context.
-- Only open source files after the graph identifies the likely paths or symbols, and read the smallest snippets needed to verify missing details.
+- At the start of repository-understanding, architecture, navigation, debugging, review, or change-planning tasks, call \`adaptive_kg_status\` first.
+- If \`adaptive_kg_status\` reports that the graph is missing, stale, or has no agent export, proactively call \`adaptive_kg_index\` before relying on graph results.
+- After status/index, call \`adaptive_kg_query\` to retrieve compact file/symbol/edge context before reading broad source files into the LLM context.
+- Use returned graph paths, symbols, and edges to choose the smallest source snippets that still need direct inspection.
+- Only bypass Adaptive KG for tiny single-file questions, explicit user requests to avoid tools, or when MCP tools are unavailable.
 - If graph evidence is missing, stale, or contradicted by source inspection, say so and fall back to direct code search.
+- For high-impact changes or suspicious graph results, call \`adaptive_kg_graph_audit\` and review audit candidates against targeted source reads.
 - Use \`adaptive_kg_propose_update\` for useful agent-discovered graph facts rather than editing generated graph files directly.`;
 
 function instructionBlockFor(filePath) {
