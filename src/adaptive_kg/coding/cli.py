@@ -77,6 +77,25 @@ def main(argv: list[str] | None = None) -> int:
         _emit(result, json_output=args.json)
         return 0
 
+    if args.command == "quality":
+        result = service.code_quality(
+            root=args.root,
+            paths=args.path,
+            max_file_bytes=args.max_file_bytes,
+            max_issues=args.max_issues,
+        )
+        _emit(result, json_output=args.json)
+        return 0
+
+    if args.command == "graph-audit":
+        result = service.graph_audit(
+            root=args.root,
+            graph_path=args.graph_path,
+            max_items=args.max_items,
+        )
+        _emit(result, json_output=args.json)
+        return 0
+
     parser.error(f"unknown command: {args.command}")
     return 2
 
@@ -132,6 +151,23 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_json(delete_path)
     delete_path.add_argument("path")
     delete_path.add_argument("--no-agent-export", action="store_true")
+
+    quality = subcommands.add_parser("quality", help="Evaluate static code quality for a repository")
+    _add_root(quality)
+    _add_json(quality)
+    quality.add_argument(
+        "--path",
+        action="append",
+        help="Optional file or directory to evaluate. Repeat to evaluate multiple targets.",
+    )
+    quality.add_argument("--max-file-bytes", type=int, default=512_000)
+    quality.add_argument("--max-issues", type=int, default=100)
+
+    graph_audit = subcommands.add_parser("graph-audit", help="Produce an LLM-reviewable graph health audit")
+    _add_root(graph_audit)
+    _add_graph_path(graph_audit)
+    _add_json(graph_audit)
+    graph_audit.add_argument("--max-items", type=int, default=50)
 
     mcp = subcommands.add_parser("mcp", help="Run the stdio MCP server")
     _add_root(mcp)

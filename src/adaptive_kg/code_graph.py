@@ -13,6 +13,7 @@ from pathlib import Path
 from .encoder import HashingTextEncoder, TextEncoder
 from .extractor import EdgeCandidate, NodeCandidate
 from .graph import InMemoryKG
+from .ignore_rules import DEFAULT_IGNORE_DIRS, load_ignore_rules
 from .writer import GraphWriter
 
 
@@ -31,19 +32,6 @@ DEFAULT_EXTENSIONS = {
     ".ts",
     ".tsx",
     ".java",
-}
-DEFAULT_IGNORE_DIRS = {
-    ".git",
-    ".claude",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    ".venv",
-    "__pycache__",
-    "cache",
-    "dist",
-    "build",
-    "node_modules",
 }
 FILE_DESCRIPTION_PREVIEW_CHARS = 4_000
 
@@ -254,14 +242,17 @@ class CodeGraphIndexer:
 
     def _iter_indexable_files(self, root: Path) -> list[Path]:
         paths: list[Path] = []
+        ignore_rules = load_ignore_rules(root, ignore_dirs=self.ignore_dirs)
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames[:] = [
                 name for name in dirnames
-                if name not in self.ignore_dirs and not name.startswith(".codex")
+                if not ignore_rules.ignores(Path(dirpath) / name, is_dir=True)
             ]
             base = Path(dirpath)
             for filename in filenames:
                 path = base / filename
+                if ignore_rules.ignores(path, is_dir=False):
+                    continue
                 if path.suffix in self.extensions:
                     paths.append(path)
         return sorted(paths)

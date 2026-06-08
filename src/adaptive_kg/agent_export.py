@@ -7,11 +7,13 @@ plain files they can inspect and update without linking against this package.
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any
 
 from .graph import InMemoryKG, KGEdge, KGNode
+from .ignore_rules import load_ignore_rules
 
 
 EXPORT_DESCRIPTION_CHARS = 2_000
@@ -36,6 +38,9 @@ def export_agent_graph(graph: InMemoryKG, root: str | Path, out_dir: str | Path)
     _write_jsonl(edges_path, edge_records)
     if not updates_path.exists():
         updates_path.write_text("", encoding="utf-8")
+    ignored_artifacts = _ignored_artifacts(root_path)
+    ignored_artifacts_path = out_path / "IGNORED_ARTIFACTS.md"
+    ignored_artifacts_path.write_text(_ignored_artifacts_md(ignored_artifacts), encoding="utf-8")
 
     manifest = {
         "schema_version": 1,
@@ -48,7 +53,9 @@ def export_agent_graph(graph: InMemoryKG, root: str | Path, out_dir: str | Path)
             "edges": edges_path.name,
             "pending_updates": updates_path.name,
             "agent_protocol": "AGENT_PROTOCOL.md",
+            "ignored_artifacts": ignored_artifacts_path.name,
         },
+        "ignored_artifacts": ignored_artifacts,
     }
     (out_path / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
@@ -154,6 +161,9 @@ Read order for coding agents:
 3. Follow `edges.jsonl` through `DEFINES`, `IMPORTS`, `CALLS`, and `TYPE_REF`.
 4. If you discover a graph update, append a JSON object to
    `pending_updates.jsonl` instead of editing generated files directly.
+5. If the user asks about experiment outputs, generated reports, build results,
+   or other ignored artifacts, open `IGNORED_ARTIFACTS.md` and inspect those
+   paths directly instead of expecting them in the graph.
 
 Generated files are safe to refresh. `pending_updates.jsonl` is intentionally
 append-only so human or CI validation can accept/reject proposed memory changes.
@@ -172,6 +182,9 @@ Agent, or any local/cloud model.
   `name`, `path`, `start`, `end`, `description`, `memory`.
 - `edges.jsonl`: one edge per line. Important fields: `src_external_id`,
   `dst_external_id`, `type`, `confidence`.
+- `IGNORED_ARTIFACTS.md`: directories/files intentionally excluded from the KG
+  such as experiment outputs, generated bundles, reports, caches, or build
+  products. Use it when the user asks about results artifacts.
 
 ## What not to do
 
@@ -204,3 +217,104 @@ Retire stale edge:
 
 The validating writer should merge only updates with concrete evidence.
 """
+
+
+def _ignored_artifacts(root: Path, *, max_entries: int = 80) -> list[dict[str, Any]]:
+    rules = load_ignore_rules(root)
+    artifacts: list[dict[str, Any]] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        base = Path(dirpath)
+        kept_dirs = []
+        for dirname in dirnames:
+            path = base / dirname
+            if rules.ignores(path, is_dir=True):
+                if _is_agent_relevant_artifact(path):
+                    artifacts.append(_artifact_summary(root, path, kind="dir"))
+            else:
+                kept_dirs.append(dirname)
+        dirnames[:] = kept_dirs
+        for filename in filenames:
+            path = base / filename
+            if rules.ignores(path, is_dir=False) and _is_agent_relevant_artifact(path):
+                artifacts.append(_artifact_summary(root, path, kind="file"))
+        if len(artifacts) >= max_entries:
+            break
+    return artifacts[:max_entries]
+
+
+def _is_agent_relevant_artifact(path: Path) -> bool:
+    parts = set(path.parts)
+    hidden_noise = {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+    if parts & hidden_noise:
+        return False
+    artifact_names = {
+        ".next",
+        ".turbo",
+        "artifacts",
+        "cache",
+        "coverage",
+        "data",
+        "datasets",
+        "dist",
+        "logs",
+        "out",
+        "output",
+        "outputs",
+        "results",
+    }
+    return bool(parts & artifact_names) or path.suffix in {".map", ".tsbuildinfo"}
+
+
+def _artifact_summary(root: Path, path: Path, *, kind: str) -> dict[str, Any]:
+    max_files = 5_000
+    file_count = 0
+    total_bytes = 0
+    truncated = False
+    if path.is_file():
+        file_count = 1
+        total_bytes = path.stat().st_size
+    else:
+        for child in path.rglob("*"):
+            if child.is_file():
+                file_count += 1
+                total_bytes += child.stat().st_size
+                if file_count >= max_files:
+                    truncated = True
+                    break
+    return {
+        "path": path.relative_to(root).as_posix(),
+        "kind": kind,
+        "file_count": file_count,
+        "bytes": total_bytes,
+        "mib": round(total_bytes / (1024 * 1024), 3),
+        "truncated": truncated,
+    }
+
+
+def _ignored_artifacts_md(artifacts: list[dict[str, Any]]) -> str:
+    lines = [
+        "# Ignored Artifacts",
+        "",
+        "These paths are intentionally excluded from the main Adaptive KG so build",
+        "outputs, experiment results, generated bundles, and caches do not pollute",
+        "code-structure retrieval.",
+        "",
+        "If the user asks about result artifacts, reports, eval outputs, generated",
+        "files, or build products, inspect these paths directly with file search.",
+        "",
+    ]
+    if not artifacts:
+        lines.append("No agent-relevant ignored artifacts were detected.")
+        lines.append("")
+        return "\n".join(lines)
+    lines.extend([
+        "| Path | Kind | Files | Size MiB | Truncated |",
+        "| --- | --- | ---: | ---: | --- |",
+    ])
+    for artifact in artifacts:
+        lines.append(
+            f"| `{artifact['path']}` | {artifact['kind']} | {artifact['file_count']} | "
+            f"{artifact['mib']} | {artifact['truncated']} |"
+        )
+    lines.append("")
+    return "\n".join(lines)

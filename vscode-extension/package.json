@@ -1,13 +1,34 @@
 {
   "name": "adaptive-kg-rag",
-  "displayName": "Adaptive KG-RAG Beta",
-  "description": "Index a workspace into a lightweight code knowledge graph and query symbols from VS Code.",
-  "version": "0.0.8",
-  "publisher": "adaptive-kg",
+  "displayName": "Adaptive KG-RAG",
+  "description": "Local-first knowledge graph repo memory for coding agents, with VS Code, MCP, CLI, and graph explorer support.",
+  "version": "0.1.0",
+  "publisher": "YijunSun",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/YijunSun/KG-RAG-CodeKG"
+  },
+  "keywords": [
+    "knowledge graph",
+    "RAG",
+    "repo memory",
+    "coding agent",
+    "MCP",
+    "Codex",
+    "Claude Code",
+    "Cursor"
+  ],
+  "galleryBanner": {
+    "color": "#10170F",
+    "theme": "dark"
+  },
   "engines": {
     "vscode": "^1.85.0"
   },
   "categories": [
+    "Machine Learning",
+    "Visualization",
     "Other"
   ],
   "activationEvents": [
@@ -16,8 +37,10 @@
     "onCommand:adaptiveKg.rebuildWorkspace",
     "onCommand:adaptiveKg.queryWorkspace",
     "onCommand:adaptiveKg.enableCodexMcp",
+    "onCommand:adaptiveKg.uninstallAgentMcp",
     "onCommand:adaptiveKg.showGraphStatus",
     "onCommand:adaptiveKg.openGraphExplorer",
+    "onCommand:adaptiveKg.prepareGraphAudit",
     "onCommand:adaptiveKg.openAgentProtocol",
     "onCommand:adaptiveKg.reviewPendingUpdates",
     "onCommand:adaptiveKg.startApiServer",
@@ -61,12 +84,20 @@
         "title": "Adaptive KG: Configure Agent MCP"
       },
       {
+        "command": "adaptiveKg.uninstallAgentMcp",
+        "title": "Adaptive KG: Uninstall Agent MCP"
+      },
+      {
         "command": "adaptiveKg.showGraphStatus",
         "title": "Adaptive KG: Show Graph Status"
       },
       {
         "command": "adaptiveKg.openGraphExplorer",
         "title": "Adaptive KG: Open Graph Explorer"
+      },
+      {
+        "command": "adaptiveKg.prepareGraphAudit",
+        "title": "Adaptive KG: Prepare LLM Graph Audit"
       },
       {
         "command": "adaptiveKg.openAgentProtocol",
