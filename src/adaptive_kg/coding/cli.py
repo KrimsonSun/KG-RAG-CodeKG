@@ -48,6 +48,7 @@ def main(argv: list[str] | None = None) -> int:
             max_subgraph_nodes=args.max_subgraph_nodes,
             max_subgraph_edges=args.max_subgraph_edges,
             max_payload_tokens=args.max_payload_tokens,
+            flat_fallback=not args.no_flat_fallback,
         )
         _emit(result, json_output=args.json)
         return 0
@@ -59,6 +60,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "status":
         result = service.status(root=args.root, graph_path=args.graph_path)
+        _emit(result, json_output=args.json)
+        return 0
+
+    if args.command == "links":
+        result = service.links(root=args.root, action=args.links_command, target_root=getattr(args, "target_root", None))
         _emit(result, json_output=args.json)
         return 0
 
@@ -128,6 +134,11 @@ def _build_parser() -> argparse.ArgumentParser:
     query.add_argument("--max-subgraph-edges", type=int, default=160)
     query.add_argument("--max-payload-tokens", type=int, default=12000)
     query.add_argument("--no-ensure-indexed", action="store_true")
+    query.add_argument(
+        "--no-flat-fallback",
+        action="store_true",
+        help="Disable flat vector chunk RAG fusion when graph retrieval is weak.",
+    )
 
     summary = subcommands.add_parser("summary", help="Print persistent KG summary")
     _add_root(summary)
@@ -138,6 +149,23 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_root(status)
     _add_graph_path(status)
     _add_json(status)
+
+    links = subcommands.add_parser("links", help="Manage linked repository graphs")
+    links_subcommands = links.add_subparsers(dest="links_command", required=True)
+    links_list = links_subcommands.add_parser("list", help="List linked and available indexed repositories")
+    _add_root(links_list)
+    _add_json(links_list)
+    links_status = links_subcommands.add_parser("status", help="Print linked repository status")
+    _add_root(links_status)
+    _add_json(links_status)
+    links_add = links_subcommands.add_parser("add", help="Link an already-indexed repository")
+    _add_root(links_add)
+    _add_json(links_add)
+    links_add.add_argument("target_root", type=Path)
+    links_remove = links_subcommands.add_parser("remove", help="Remove a linked repository")
+    _add_root(links_remove)
+    _add_json(links_remove)
+    links_remove.add_argument("target_root", type=Path)
 
     pending = subcommands.add_parser("pending-updates", help="Print queued agent graph update proposals")
     _add_root(pending)

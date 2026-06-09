@@ -11,7 +11,8 @@ import pytest
 from adaptive_kg.api import KGService, make_handler
 
 
-def test_kg_service_indexes_queries_deletes_and_queues_updates(tmp_path: Path) -> None:
+def test_kg_service_indexes_queries_deletes_and_queues_updates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ADAPTIVE_KG_REPO_REGISTRY", str(tmp_path / "registry.jsonl"))
     (tmp_path / "app.py").write_text(
         '''
 def useful_search(query):
@@ -24,6 +25,7 @@ def useful_search(query):
 
     indexed = service.index_workspace(tmp_path)
     assert indexed["stats"]["graph_nodes"] >= 2
+    assert indexed["registry_record"]["root"] == str(tmp_path.resolve())
     assert (tmp_path / ".adaptive_kg" / "graph.pkl").exists()
     assert (tmp_path / ".adaptive_kg" / "nodes.jsonl").exists()
 
@@ -64,9 +66,42 @@ def useful_search(query):
     assert status["agent_export_exists"] is True
     assert status["pending_updates"] == 1
     assert status["summary"]["nodes"] >= 1
+    assert status["links"]["root"] == str(tmp_path.resolve())
 
 
-def test_http_api_query_roundtrip(tmp_path: Path) -> None:
+def test_kg_service_links_indexed_repositories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ADAPTIVE_KG_REPO_REGISTRY", str(tmp_path / "registry.jsonl"))
+    repo_a = tmp_path / "repo_a"
+    repo_b = tmp_path / "repo_b"
+    repo_c = tmp_path / "repo_c"
+    repo_a.mkdir()
+    repo_b.mkdir()
+    repo_c.mkdir()
+    (repo_a / "app.py").write_text("def app():\n    return True\n", encoding="utf-8")
+    (repo_b / "client.py").write_text("def client():\n    return True\n", encoding="utf-8")
+    service = KGService()
+
+    service.index_workspace(repo_a)
+    service.index_workspace(repo_b)
+    linked = service.links(root=repo_a, action="add", target_root=repo_b)
+
+    assert any(item["root"] == str(repo_b.resolve()) and item["linked"] for item in linked["linked"])
+    config = json.loads((repo_a / ".adaptive_kg" / "linked_repos.json").read_text(encoding="utf-8"))
+    assert config["linked_roots"] == [str(repo_b.resolve())]
+
+    # A stale link can exist without a registered, ready graph and should be reported without auto-indexing.
+    missing = service.links(root=repo_a, action="add", target_root=repo_c)
+    missing_item = next(item for item in missing["missing"] if item["root"] == str(repo_c.resolve()))
+    assert missing_item["state"] == "missing_graph"
+    assert not (repo_c / ".adaptive_kg" / "graph.pkl").exists()
+
+    removed = service.links(root=repo_a, action="remove", target_root=repo_b)
+    assert all(item["root"] != str(repo_b.resolve()) for item in removed["linked"])
+    assert (repo_b / ".adaptive_kg" / "graph.pkl").exists()
+
+
+def test_http_api_query_roundtrip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ADAPTIVE_KG_REPO_REGISTRY", str(tmp_path / "registry.jsonl"))
     (tmp_path / "worker.py").write_text(
         '''
 class JobWorker:
@@ -97,6 +132,9 @@ class JobWorker:
         assert pending["count"] == 1
         status = _post_json(base + "/v1/status", {"root": str(tmp_path)})
         assert status["pending_updates"] == 1
+        links = _post_json(base + "/v1/links", {"root": str(tmp_path), "action": "list"})
+        assert links["root"] == str(tmp_path.resolve())
+        assert "registry" in links
     finally:
         server.shutdown()
         thread.join(timeout=2)
@@ -154,6 +192,57 @@ def test_query_payload_budget_packs_context_by_estimated_tokens(tmp_path: Path) 
     assert budget["estimated_tokens"] <= 3000
     assert budget["skipped_nodes"] > 0
     assert result["subgraph"]["limits"]["max_payload_tokens"] == 2500
+
+
+def _write_tiny_repo(root: Path) -> None:
+    (root / "app.py").write_text(
+        "def useful_search(query):\n    return query.lower()\n",
+        encoding="utf-8",
+    )
+
+
+def test_query_flat_fallback_fires_when_graph_is_weak(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ADAPTIVE_KG_REPO_REGISTRY", str(tmp_path / "registry.jsonl"))
+    _write_tiny_repo(tmp_path)
+    service = KGService()
+    service.index_workspace(tmp_path)
+
+    # Force zero graph hits via an impossible node-type filter -> fallback must fire.
+    result = service.query("useful search", root=tmp_path, node_types={"NoSuchType"})
+    assert result["hits"] == []
+    fallback = result["flat_fallback"]
+    assert fallback["triggered"] is True
+    assert fallback["reason"] == "no_graph_hits"
+    assert fallback["chunks"]
+    assert any("useful_search" in chunk["preview"] for chunk in fallback["chunks"])
+
+
+def test_query_flat_fallback_skipped_when_graph_is_strong(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ADAPTIVE_KG_REPO_REGISTRY", str(tmp_path / "registry.jsonl"))
+    _write_tiny_repo(tmp_path)
+    service = KGService()
+    service.index_workspace(tmp_path)
+
+    result = service.query("useful_search", root=tmp_path)
+    assert any(hit["name"] == "useful_search" for hit in result["hits"])
+    fallback = result["flat_fallback"]
+    assert fallback["triggered"] is False
+    assert fallback["reason"] == "graph_sufficient"
+    assert fallback["chunks"] == []
+
+
+def test_query_flat_fallback_can_be_disabled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ADAPTIVE_KG_REPO_REGISTRY", str(tmp_path / "registry.jsonl"))
+    _write_tiny_repo(tmp_path)
+    service = KGService()
+    service.index_workspace(tmp_path)
+
+    result = service.query(
+        "useful search", root=tmp_path, node_types={"NoSuchType"}, flat_fallback=False
+    )
+    assert result["hits"] == []
+    assert result["flat_fallback"]["triggered"] is False
+    assert result["flat_fallback"]["reason"] == "disabled"
 
 
 def _post_json(url: str, payload: dict) -> dict:

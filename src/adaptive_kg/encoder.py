@@ -10,7 +10,8 @@ import json
 import hashlib
 import os
 import re
-from dataclasses import dataclass
+import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Protocol
 from urllib import request
@@ -219,6 +220,52 @@ def embedding_profile_id(profile: dict[str, object]) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
 
 
+@dataclass
+class LocalSentenceTransformerEncoder:
+    """Real semantic embeddings from a local sentence-transformers model.
+
+    Free, offline after the first model download, and fast enough on CPU to embed
+    a whole repo (no per-token API cost). Default model is the small, ~80 MB
+    all-MiniLM-L6-v2 (384-dim). Override with ADAPTIVE_KG_EMBEDDING_MODEL.
+    """
+
+    model_name: str = "sentence-transformers/all-MiniLM-L6-v2"
+    batch_size: int = 64
+    dim: int = field(default=0, init=False)
+    _model: object = field(default=None, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._ensure_model()
+
+    def _ensure_model(self):
+        if self._model is None:
+            from sentence_transformers import SentenceTransformer
+
+            self._model = SentenceTransformer(self.model_name)
+            self.dim = int(self._model.get_sentence_embedding_dimension())
+        return self._model
+
+    def encode(self, text: str) -> np.ndarray:
+        return self.encode_many([text])[0]
+
+    def encode_many(self, texts: Iterable[str]) -> list[np.ndarray]:
+        items = list(texts)
+        if not items:
+            return []
+        model = self._ensure_model()
+        vectors = model.encode(
+            items,
+            batch_size=self.batch_size,
+            normalize_embeddings=True,
+            show_progress_bar=False,
+        )
+        return [np.asarray(vec, dtype=np.float64) for vec in vectors]
+
+    def profile(self) -> dict[str, object]:
+        self._ensure_model()
+        return {"provider": "sentence-transformers", "model": self.model_name, "dim": self.dim}
+
+
 def create_text_encoder(*, dim: int = 512, provider: str | None = None) -> TextEncoder:
     """Create the repo-memory encoder.
 
@@ -234,6 +281,23 @@ def create_text_encoder(*, dim: int = 512, provider: str | None = None) -> TextE
     timeout = float(os.getenv("ADAPTIVE_KG_EMBEDDING_TIMEOUT", "30"))
     batch_size = int(os.getenv("ADAPTIVE_KG_EMBEDDING_BATCH_SIZE", "96"))
     model = os.getenv("ADAPTIVE_KG_EMBEDDING_MODEL", "")
+    if provider_key in {
+        "sentence-transformers", "sentence_transformers", "st", "sbert",
+        "huggingface", "hf", "minilm", "local-st", "local_st", "auto",
+    }:
+        try:
+            return LocalSentenceTransformerEncoder(
+                model_name=model or "sentence-transformers/all-MiniLM-L6-v2",
+                batch_size=batch_size if batch_size and batch_size <= 256 else 64,
+            )
+        except Exception as exc:  # torch/sentence-transformers not installed
+            print(
+                f"[adaptive_kg] local embedding model unavailable ({type(exc).__name__}: {exc}); "
+                "falling back to the offline hashing encoder. Install the 'embed' extra "
+                "(pip install sentence-transformers) for local semantic embeddings.",
+                file=sys.stderr,
+            )
+            return HashingTextEncoder(dim=dim)
     if provider_key == "openai":
         return OpenAICompatibleEmbeddingEncoder(
             provider="openai",

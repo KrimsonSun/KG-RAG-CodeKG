@@ -12,7 +12,7 @@ def test_quality_label_boundaries() -> None:
     assert quality_label(80) == "Great"
     assert quality_label(70) == "Good"
     assert quality_label(60) == "Fair"
-    assert quality_label(59) == "Poor"
+    assert quality_label(59) == "Shit"
 
 
 def test_code_quality_scores_good_and_bad_python(tmp_path: Path) -> None:
@@ -54,7 +54,7 @@ def risky(values, cache=[]):
 
     bad = evaluate_code_quality(tmp_path, paths=["bad.py"])
     assert bad["score"] < 60
-    assert bad["label"] == "Poor"
+    assert bad["label"] == "Shit"
     categories = {issue["category"] for issue in bad["issues"]}
     assert {"data_structure", "loop", "security"}.issubset(categories)
 
@@ -64,7 +64,7 @@ def test_code_quality_reports_syntax_errors(tmp_path: Path) -> None:
 
     result = evaluate_code_quality(tmp_path)
 
-    assert result["label"] == "Poor"
+    assert result["label"] == "Shit"
     assert result["issues"][0]["category"] == "syntax"
     assert result["issues"][0]["severity"] == "critical"
 

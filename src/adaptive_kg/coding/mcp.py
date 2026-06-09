@@ -40,6 +40,9 @@ class AdaptiveKGMCPServer:
             "adaptive_kg_propose_update": self._tool_propose_update,
             "adaptive_kg_summary": self._tool_summary,
             "adaptive_kg_status": self._tool_status,
+            "adaptive_kg_list_linked_repos": self._tool_list_linked_repos,
+            "adaptive_kg_link_repo": self._tool_link_repo,
+            "adaptive_kg_unlink_repo": self._tool_unlink_repo,
             "adaptive_kg_pending_updates": self._tool_pending_updates,
             "adaptive_kg_code_quality": self._tool_code_quality,
             "adaptive_kg_graph_audit": self._tool_graph_audit,
@@ -108,6 +111,7 @@ class AdaptiveKGMCPServer:
             max_subgraph_nodes=int(args.get("max_subgraph_nodes", 80)),
             max_subgraph_edges=int(args.get("max_subgraph_edges", 160)),
             max_payload_tokens=int(args.get("max_payload_tokens", 12000)),
+            flat_fallback=bool(args.get("flat_fallback", True)),
         )
 
     def _tool_delete_path(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -130,6 +134,15 @@ class AdaptiveKGMCPServer:
 
     def _tool_status(self, args: dict[str, Any]) -> dict[str, Any]:
         return self.service.status(root=self._root(args), graph_path=args.get("graph_path"))
+
+    def _tool_list_linked_repos(self, args: dict[str, Any]) -> dict[str, Any]:
+        return self.service.links(root=self._root(args), action="list")
+
+    def _tool_link_repo(self, args: dict[str, Any]) -> dict[str, Any]:
+        return self.service.links(root=self._root(args), action="add", target_root=args["target_root"])
+
+    def _tool_unlink_repo(self, args: dict[str, Any]) -> dict[str, Any]:
+        return self.service.links(root=self._root(args), action="remove", target_root=args["target_root"])
 
     def _tool_pending_updates(self, args: dict[str, Any]) -> dict[str, Any]:
         return self.service.pending_updates(
@@ -163,10 +176,10 @@ def serve_stdio(
     server = AdaptiveKGMCPServer(default_root=default_root)
     input_stream = input_stream or sys.stdin.buffer
     output_stream = output_stream or sys.stdout.buffer
-    for message in read_mcp_messages(input_stream):
+    for message, framing in _read_framed_messages(input_stream):
         response = server.handle(message)
         if response is not None:
-            write_mcp_message(output_stream, response)
+            write_mcp_message(output_stream, response, framing=framing)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -177,31 +190,57 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def read_mcp_messages(stream: BinaryIO) -> Any:
+def _read_framed_messages(stream: BinaryIO) -> Any:
+    """Yield (message, framing) auto-detecting the JSON-RPC stdio framing.
+
+    The MCP stdio transport delimits messages with newlines (one JSON object per
+    line). Some older clients use LSP-style ``Content-Length`` headers instead.
+    We detect which the peer is using from each message's first line and reply in
+    the same framing so both Claude Code (newline) and LSP-style hosts work.
+    """
     while True:
-        headers: dict[str, str] = {}
-        while True:
-            line = stream.readline()
-            if not line:
-                return
-            line = line.decode("ascii", errors="replace").strip()
-            if line == "":
-                break
-            key, _, value = line.partition(":")
-            headers[key.lower()] = value.strip()
-        length = int(headers.get("content-length", "0"))
-        if length <= 0:
-            continue
-        raw = stream.read(length)
-        if not raw:
+        line = stream.readline()
+        if not line:
             return
-        yield json.loads(raw.decode("utf-8"))
+        stripped = line.decode("utf-8", errors="replace").strip()
+        if stripped == "":
+            continue
+        if stripped.lower().startswith("content-length:"):
+            length = int(stripped.partition(":")[2].strip() or "0")
+            # Consume any remaining headers up to the blank separator line.
+            while True:
+                header_line = stream.readline()
+                if not header_line:
+                    return
+                if header_line.decode("ascii", errors="replace").strip() == "":
+                    break
+            if length <= 0:
+                continue
+            raw = stream.read(length)
+            if not raw:
+                return
+            yield json.loads(raw.decode("utf-8")), "lsp"
+        else:
+            try:
+                yield json.loads(stripped), "ndjson"
+            except json.JSONDecodeError:
+                continue
 
 
-def write_mcp_message(stream: BinaryIO, payload: dict[str, Any]) -> None:
+def read_mcp_messages(stream: BinaryIO) -> Any:
+    """Backward-compatible message reader yielding parsed JSON-RPC messages."""
+    for message, _framing in _read_framed_messages(stream):
+        yield message
+
+
+def write_mcp_message(stream: BinaryIO, payload: dict[str, Any], *, framing: str = "ndjson") -> None:
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    stream.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii"))
-    stream.write(body)
+    if framing == "lsp":
+        stream.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii"))
+        stream.write(body)
+    else:
+        stream.write(body)
+        stream.write(b"\n")
     stream.flush()
 
 
@@ -276,6 +315,11 @@ def _tool_schemas() -> list[dict[str, Any]]:
                     },
                     "node_types": {"type": "array", "items": {"type": "string"}},
                     "ensure_indexed": {"type": "boolean", "default": True},
+                    "flat_fallback": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "Fuse flat vector file-chunk RAG when graph retrieval is empty or low-confidence.",
+                    },
                 },
             },
         },
@@ -325,6 +369,40 @@ def _tool_schemas() -> list[dict[str, Any]]:
                 "properties": {
                     "root": root_prop,
                     "graph_path": graph_path_prop,
+                },
+            },
+        },
+        {
+            "name": "adaptive_kg_list_linked_repos",
+            "description": "List linked, available, and missing already-indexed repository graphs for this workspace.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root": root_prop,
+                },
+            },
+        },
+        {
+            "name": "adaptive_kg_link_repo",
+            "description": "Link an already-indexed repository graph to this workspace without indexing it.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["target_root"],
+                "properties": {
+                    "root": root_prop,
+                    "target_root": {"type": "string"},
+                },
+            },
+        },
+        {
+            "name": "adaptive_kg_unlink_repo",
+            "description": "Remove a repository graph link from this workspace without deleting the target graph.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["target_root"],
+                "properties": {
+                    "root": root_prop,
+                    "target_root": {"type": "string"},
                 },
             },
         },

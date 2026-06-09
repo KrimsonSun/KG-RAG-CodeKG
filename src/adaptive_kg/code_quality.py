@@ -104,7 +104,7 @@ def quality_label(score: int) -> str:
         return "Good"
     if score >= 60:
         return "Fair"
-    return "Poor"
+    return "Shit"
 
 
 def _evaluate_python_file(root: Path, path: Path) -> dict[str, Any]:

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 
-from scripts.mcp_kg_server import AdaptiveKGMCPServer
+from scripts.mcp_kg_server import AdaptiveKGMCPServer, serve_stdio
 
 
-def test_mcp_server_exposes_tools_and_queries_repo(tmp_path: Path) -> None:
+def test_mcp_server_exposes_tools_and_queries_repo(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("ADAPTIVE_KG_REPO_REGISTRY", str(tmp_path / "registry.jsonl"))
     (tmp_path / "search.py").write_text(
         '''
 def graph_search(query):
@@ -29,6 +31,9 @@ def graph_search(query):
     assert "adaptive_kg_query" in names
     assert "adaptive_kg_propose_update" in names
     assert "adaptive_kg_status" in names
+    assert "adaptive_kg_list_linked_repos" in names
+    assert "adaptive_kg_link_repo" in names
+    assert "adaptive_kg_unlink_repo" in names
     assert "adaptive_kg_pending_updates" in names
 
     indexed = server.handle({
@@ -78,6 +83,42 @@ def graph_search(query):
         "params": {"name": "adaptive_kg_pending_updates", "arguments": {}},
     })
     assert _tool_payload(pending)["count"] == 1
+
+
+def test_stdio_serves_newline_delimited_framing(tmp_path, monkeypatch) -> None:
+    # Claude Code's MCP stdio client uses newline-delimited JSON (no headers).
+    monkeypatch.setenv("ADAPTIVE_KG_REPO_REGISTRY", str(tmp_path / "registry.jsonl"))
+    request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+    out = io.BytesIO()
+    serve_stdio(
+        default_root=tmp_path,
+        input_stream=io.BytesIO((request + "\n").encode("utf-8")),
+        output_stream=out,
+    )
+    raw = out.getvalue()
+    assert not raw.startswith(b"Content-Length")
+    lines = [line for line in raw.split(b"\n") if line.strip()]
+    message = json.loads(lines[0])
+    assert message["id"] == 1
+    assert "Adaptive KG" in message["result"]["instructions"]
+
+
+def test_stdio_still_supports_content_length_framing(tmp_path, monkeypatch) -> None:
+    # Older LSP-style hosts send Content-Length headers; replies must match.
+    monkeypatch.setenv("ADAPTIVE_KG_REPO_REGISTRY", str(tmp_path / "registry.jsonl"))
+    body = json.dumps({"jsonrpc": "2.0", "id": 9, "method": "initialize", "params": {}}).encode("utf-8")
+    framed = b"Content-Length: " + str(len(body)).encode("ascii") + b"\r\n\r\n" + body
+    out = io.BytesIO()
+    serve_stdio(
+        default_root=tmp_path,
+        input_stream=io.BytesIO(framed),
+        output_stream=out,
+    )
+    raw = out.getvalue()
+    assert raw.startswith(b"Content-Length:")
+    _, _, payload = raw.partition(b"\r\n\r\n")
+    message = json.loads(payload)
+    assert message["id"] == 9
 
 
 def _tool_payload(response) -> dict:
