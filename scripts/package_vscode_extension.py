@@ -23,12 +23,12 @@ from pathlib import Path
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--extension-dir", type=Path, default=Path("vscode-extension"))
-    parser.add_argument("--out", type=Path, default=Path("dist/adaptive-kg-rag-beta.vsix"))
+    parser.add_argument("--out", type=Path)
     args = parser.parse_args()
 
     extension_dir = args.extension_dir.resolve()
     package = json.loads((extension_dir / "package.json").read_text(encoding="utf-8"))
-    out_path = args.out.resolve()
+    out_path = (args.out or Path(f"dist/{package['name']}-{package['version']}.vsix")).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     manifest = _vsix_manifest(package)
@@ -38,6 +38,9 @@ def main() -> int:
         ("extension/extension.js", extension_dir / "extension.js"),
         ("extension/README.md", extension_dir / "README.md"),
     ]
+    license_path = extension_dir / "LICENSE"
+    if license_path.exists():
+        files.append(("extension/LICENSE.txt", license_path))
     source_dir = extension_dir.parent / "src" / "adaptive_kg"
     if source_dir.exists():
         for file_path in sorted(source_dir.rglob("*.py")):

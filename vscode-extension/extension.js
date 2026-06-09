@@ -7,6 +7,7 @@ const path = require("path");
 
 let output;
 let apiProcess = null;
+let stableRuntimeRoot = null;
 
 const I18N = {
   en: {
@@ -27,6 +28,23 @@ const I18N = {
     nodes: "nodes",
     edges: "edges",
     pendingUpdates: "Pending updates",
+    linkedRepos: "Repos linked from this workspace",
+    availableRepos: "Indexed repos you can link",
+    missingRepos: "Missing graph",
+    linkRepo: "Choose One Indexed Repo to Link...",
+    unlinkRepo: "Remove Selected Repo Link...",
+    showLinkedRepos: "Show Linked Repos",
+    linkModeHint: "Manual one-way links from this workspace. This is not an all-to-all connection.",
+    linkPickerTitle: "Choose one indexed repo to link to this workspace",
+    linkPickerPlaceholder: "Pick one repo. Nothing is linked until you choose it.",
+    graphGroup: "Graph",
+    agentGroup: "Agent MCP",
+    maintenanceGroup: "Maintenance",
+    noLinkedRepos: "No linked repos yet.",
+    noAvailableRepos: "No indexed repos available to link.",
+    repoLinkAdded: "Repository link added.",
+    repoLinkRemoved: "Repository link removed.",
+    missingGraphHint: "Open that repository and run Index Workspace first.",
     indexing: "Building Adaptive KG graph...",
     rebuilding: "Rebuilding Adaptive KG graph...",
     sidebarSubtitle: "Repo memory for coding agents. Index a workspace, inspect graph health, then connect it to your agent through MCP.",
@@ -76,6 +94,23 @@ const I18N = {
     nodes: "节点",
     edges: "边",
     pendingUpdates: "待处理更新",
+    linkedRepos: "当前工作区已链接的仓库",
+    availableRepos: "可手动链接的已建图仓库",
+    missingRepos: "缺失图",
+    linkRepo: "选择一个已建图仓库来链接...",
+    unlinkRepo: "移除一个仓库链接...",
+    showLinkedRepos: "显示已链接仓库",
+    linkModeHint: "这是从当前工作区出发的手动单向链接，不是全连接，也不会自动把所有仓库互相连起来。",
+    linkPickerTitle: "选择一个已建图仓库链接到当前工作区",
+    linkPickerPlaceholder: "只会链接你选中的那个仓库；不选择就不会改动。",
+    graphGroup: "图操作",
+    agentGroup: "Agent MCP",
+    maintenanceGroup: "维护",
+    noLinkedRepos: "还没有链接仓库。",
+    noAvailableRepos: "暂无可链接的已建图仓库。",
+    repoLinkAdded: "仓库链接已添加。",
+    repoLinkRemoved: "仓库链接已移除。",
+    missingGraphHint: "请打开该仓库并先运行一次索引工作区。",
     indexing: "正在构建 Adaptive KG 图...",
     rebuilding: "正在完整重建 Adaptive KG 图...",
     sidebarSubtitle: "面向编码 Agent 的仓库记忆。先为工作区建图，检查图状态，再通过 MCP 接入你正在用的 Agent。",
@@ -112,6 +147,11 @@ const I18N = {
 function activate(context) {
   output = vscode.window.createOutputChannel("Adaptive KG-RAG");
   context.subscriptions.push(output);
+  try {
+    stableRuntimeRoot = ensureStableRuntime(context);
+  } catch (error) {
+    output.appendLine(`Adaptive KG runtime staging failed: ${error.message}`);
+  }
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(
       "adaptiveKg.sidebar",
@@ -123,6 +163,9 @@ function activate(context) {
     vscode.commands.registerCommand("adaptiveKg.indexWorkspace", indexWorkspace),
     vscode.commands.registerCommand("adaptiveKg.rebuildWorkspace", rebuildWorkspace),
     vscode.commands.registerCommand("adaptiveKg.queryWorkspace", queryWorkspace),
+    vscode.commands.registerCommand("adaptiveKg.linkRepo", linkRepo),
+    vscode.commands.registerCommand("adaptiveKg.unlinkRepo", unlinkRepo),
+    vscode.commands.registerCommand("adaptiveKg.showLinkedRepos", showLinkedRepos),
     vscode.commands.registerCommand("adaptiveKg.enableCodexMcp", enableCodexMcp),
     vscode.commands.registerCommand("adaptiveKg.uninstallAgentMcp", uninstallAgentMcp),
     vscode.commands.registerCommand("adaptiveKg.showGraphStatus", showGraphStatus),
@@ -294,6 +337,92 @@ async function queryWorkspace() {
   }
 }
 
+async function getLinkedReposStatus(workspaceRoot, action = "list", targetRoot = null) {
+  const payload = { root: workspaceRoot, action };
+  if (targetRoot) payload.target_root = targetRoot;
+  const apiResult = await requestApi("/v1/links", payload);
+  if (apiResult) return apiResult;
+  const args = ["links", action, workspaceRoot, "--json"];
+  if (targetRoot) {
+    args.splice(3, 0, targetRoot);
+  }
+  return runCodeCli(args);
+}
+
+async function linkRepo() {
+  const workspace = pickWorkspace();
+  if (!workspace) return;
+  const L = I18N[getLanguage()];
+  const status = await getLinkedReposStatus(workspace.fsPath, "list");
+  if (!status) return;
+  const candidates = (status.candidates || [])
+    .filter((candidate) => !candidate.linked)
+    .map((candidate) => ({
+      label: candidate.state === "ready" ? `$(link) ${candidate.name}` : `$(warning) ${candidate.name}`,
+      description: candidate.state === "ready" ? L.availableRepos : candidate.state,
+      detail: candidate.root,
+      candidate
+    }));
+  if (!candidates.length) {
+    vscode.window.showInformationMessage(t("noAvailableRepos"));
+    return;
+  }
+  const picked = await vscode.window.showQuickPick(candidates, {
+    title: t("linkPickerTitle"),
+    placeHolder: t("linkPickerPlaceholder")
+  });
+  if (!picked) return;
+  if (picked.candidate.state !== "ready") {
+    vscode.window.showWarningMessage(`${picked.candidate.name}: ${t("missingGraphHint")}`);
+    return;
+  }
+  const result = await getLinkedReposStatus(workspace.fsPath, "add", picked.candidate.root);
+  if (!result) return;
+  vscode.window.showInformationMessage(t("repoLinkAdded"));
+}
+
+async function unlinkRepo() {
+  const workspace = pickWorkspace();
+  if (!workspace) return;
+  const status = await getLinkedReposStatus(workspace.fsPath, "status");
+  if (!status) return;
+  const linked = status.linked || [];
+  if (!linked.length) {
+    vscode.window.showInformationMessage(t("noLinkedRepos"));
+    return;
+  }
+  const picked = await vscode.window.showQuickPick(
+    linked.map((candidate) => ({
+      label: `$(debug-disconnect) ${candidate.name}`,
+      description: candidate.state,
+      detail: candidate.root,
+      candidate
+    })),
+    { title: t("unlinkRepo"), placeHolder: "Choose a linked repository to remove" }
+  );
+  if (!picked) return;
+  const result = await getLinkedReposStatus(workspace.fsPath, "remove", picked.candidate.root);
+  if (!result) return;
+  vscode.window.showInformationMessage(t("repoLinkRemoved"));
+}
+
+async function showLinkedRepos() {
+  const workspace = pickWorkspace();
+  if (!workspace) return;
+  const status = await getLinkedReposStatus(workspace.fsPath, "list");
+  if (!status) return;
+  output.appendLine("\nAdaptive KG linked repositories");
+  output.appendLine(`root=${status.root}`);
+  output.appendLine(`links=${status.links_path}`);
+  output.appendLine(`registry=${status.registry_path}`);
+  for (const candidate of status.candidates || []) {
+    output.appendLine(
+      `${candidate.linked ? "linked" : "available"} ${candidate.state} ${candidate.name} ${candidate.root}`
+    );
+  }
+  output.show(true);
+}
+
 async function startApiServer() {
   const workspace = pickWorkspace();
   if (!workspace) return;
@@ -305,7 +434,8 @@ async function startApiServer() {
   const pythonPath = config.get("pythonPath", "python");
   const host = config.get("apiHost", "127.0.0.1");
   const port = config.get("apiPort", 8765);
-  const runtime = resolvePythonRuntime(workspace.fsPath);
+  const runtime = getPythonRuntime(workspace.fsPath);
+  if (!runtime) return;
   const args = pythonModuleArgs("adaptive_kg.coding.cli", [
     "serve",
     "--host",
@@ -333,13 +463,14 @@ async function enableCodexMcp() {
   if (!workspace) return;
   const config = vscode.workspace.getConfiguration("adaptiveKg");
   const pythonPath = config.get("pythonPath", "python");
-  const runtime = resolvePythonRuntime(workspace.fsPath);
+  const runtime = getPythonRuntime(workspace.fsPath);
+  if (!runtime) return;
   const pythonPathEnv = path.join(runtime.sourceRoot, "src");
   const mcpArgs = pythonModuleArgs("adaptive_kg.coding.mcp", ["--root", workspace.fsPath], runtime.sourceRoot);
   const server = {
     command: pythonPath,
     args: mcpArgs,
-    env: { PYTHONPATH: pythonPathEnv }
+    env: { PYTHONPATH: pythonPathEnv, ...embeddingEnv() }
   };
   const agents = mcpAgentOptions(workspace.fsPath);
   const configuredAgents = agents.filter((agent) => isAgentMcpConfigured(agent));
@@ -351,7 +482,7 @@ async function enableCodexMcp() {
       detail: agent.configPath,
       agent
     })),
-    { title: t("chooseAgent"), placeHolder: "Codex / Claude Code / Cursor / Antigravity" }
+    { title: t("chooseAgent"), placeHolder: "Codex / Claude Code / Cursor / Antigravity / Kimi" }
   );
   if (!picked) return;
   const alreadyConfigured = isAgentMcpConfigured(picked.agent);
@@ -632,7 +763,8 @@ function runPython(args, options) {
   const config = vscode.workspace.getConfiguration("adaptiveKg");
   const pythonPath = config.get("pythonPath", "python");
   const workspace = pickWorkspace({ silent: true });
-  const runtime = resolvePythonRuntime(workspace?.fsPath);
+  const runtime = getPythonRuntime(workspace?.fsPath);
+  if (!runtime) return Promise.resolve(null);
   const actualArgs = maybeBootstrapAdaptiveKgArgs(args, runtime.sourceRoot);
 
   output.appendLine(`\n$ ${pythonPath} ${actualArgs.join(" ")}`);
@@ -1016,6 +1148,13 @@ function renderSidebarHtml(status, hasWorkspace, mcpStatus) {
   const queryBudget = config.get("maxPayloadTokens", status?.query_defaults?.max_payload_tokens || 12000);
   const root = status?.root || "";
   const projectName = root ? path.basename(root) : "";
+  const links = status?.links || {};
+  const linkedRepoRows = renderRepoRows(links.linked || [], "linked");
+  const availableRepoRows = renderRepoRows(links.available || [], "available");
+  const missingRepoRows = renderRepoRows(links.missing || [], "missing");
+  const linkedCount = (links.linked || []).length;
+  const availableCount = (links.available || []).length;
+  const missingCount = (links.missing || []).length;
   return `<!doctype html>
 <html lang="${getLanguage()}">
 <head>
@@ -1123,6 +1262,78 @@ function renderSidebarHtml(status, hasWorkspace, mcpStatus) {
       font-size: 12px;
     }
     .row strong { color: var(--text); }
+    details {
+      margin-top: 12px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: rgba(26, 32, 22, 0.72);
+      overflow: hidden;
+    }
+    summary {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 12px;
+      cursor: pointer;
+      color: var(--text);
+      font-weight: 700;
+      list-style: none;
+    }
+    summary::-webkit-details-marker { display: none; }
+    summary::after {
+      content: "⌄";
+      color: var(--muted);
+      font-size: 14px;
+    }
+    details[open] summary::after { content: "⌃"; }
+    .actions {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 7px;
+      padding: 0 10px 10px;
+    }
+    .repo-list {
+      padding: 0 10px 10px;
+    }
+    .repo-item {
+      padding: 8px 0;
+      border-top: 1px solid rgba(55, 66, 45, 0.45);
+    }
+    .repo-title {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .repo-state {
+      color: var(--accent);
+      white-space: nowrap;
+    }
+    .repo-state.missing { color: #ffd37a; }
+    .repo-path {
+      margin-top: 3px;
+      color: var(--muted);
+      font-size: 10px;
+      line-height: 1.35;
+      overflow-wrap: anywhere;
+    }
+    .empty {
+      padding: 8px 0;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .hint {
+      margin: 0 0 10px;
+      padding: 8px 9px;
+      color: var(--muted);
+      background: rgba(199, 243, 107, 0.08);
+      border: 1px solid rgba(199, 243, 107, 0.18);
+      border-radius: 8px;
+      font-size: 11px;
+      line-height: 1.35;
+    }
   </style>
 </head>
 <body>
@@ -1154,18 +1365,49 @@ function renderSidebarHtml(status, hasWorkspace, mcpStatus) {
       <div class="pathline">${escapeHtml(L.graphPath)}: ${escapeHtml(status?.graph_path || "")}</div>
       <div class="pathline">${escapeHtml(L.exportPath)}: ${escapeHtml(status?.agent_export_dir || "")}</div>
     </div>
-    <div class="card">
-      <button class="primary" data-command="adaptiveKg.indexWorkspace" data-refresh="true">${escapeHtml(L.indexWorkspace)}</button>
-      <button data-command="adaptiveKg.rebuildWorkspace" data-refresh="true">${escapeHtml(L.rebuildWorkspace)}</button>
-      <button data-command="adaptiveKg.queryWorkspace">${escapeHtml(L.queryWorkspace)}</button>
-      <button data-command="adaptiveKg.openGraphExplorer">${escapeHtml(L.openExplorer)}</button>
-      <button data-command="adaptiveKg.prepareGraphAudit">${escapeHtml(L.prepareAudit)}</button>
-      <button data-command="adaptiveKg.showGraphStatus" data-refresh="true">${escapeHtml(L.showStatus)}</button>
-      <button data-command="adaptiveKg.enableCodexMcp" data-refresh="true">${escapeHtml(L.enableMcp)}</button>
-      <button data-command="adaptiveKg.uninstallAgentMcp" data-refresh="true">${escapeHtml(L.uninstallMcp)}</button>
-      <button data-command="adaptiveKg.openAgentProtocol">${escapeHtml(L.openProtocol)}</button>
-      <button data-command="adaptiveKg.reviewPendingUpdates" data-refresh="true">${escapeHtml(L.reviewUpdates)}</button>
-    </div>
+    <details open>
+      <summary>${escapeHtml(L.graphGroup)}</summary>
+      <div class="actions">
+        <button class="primary" data-command="adaptiveKg.indexWorkspace" data-refresh="true">${escapeHtml(L.indexWorkspace)}</button>
+        <button data-command="adaptiveKg.rebuildWorkspace" data-refresh="true">${escapeHtml(L.rebuildWorkspace)}</button>
+        <button data-command="adaptiveKg.queryWorkspace">${escapeHtml(L.queryWorkspace)}</button>
+        <button data-command="adaptiveKg.openGraphExplorer">${escapeHtml(L.openExplorer)}</button>
+        <button data-command="adaptiveKg.prepareGraphAudit">${escapeHtml(L.prepareAudit)}</button>
+        <button data-command="adaptiveKg.showGraphStatus" data-refresh="true">${escapeHtml(L.showStatus)}</button>
+      </div>
+    </details>
+    <details open>
+      <summary>${escapeHtml(L.linkedRepos)} (${linkedCount})</summary>
+      <div class="actions">
+        <button class="primary" data-command="adaptiveKg.linkRepo" data-refresh="true">${escapeHtml(L.linkRepo)}</button>
+        <button data-command="adaptiveKg.unlinkRepo" data-refresh="true">${escapeHtml(L.unlinkRepo)}</button>
+        <button data-command="adaptiveKg.showLinkedRepos" data-refresh="true">${escapeHtml(L.showLinkedRepos)}</button>
+      </div>
+      <div class="repo-list">
+        <div class="hint">${escapeHtml(L.linkModeHint)}</div>
+        <div class="muted">${escapeHtml(L.linkedRepos)} (${linkedCount})</div>
+        ${linkedRepoRows || `<div class="empty">${escapeHtml(L.noLinkedRepos)}</div>`}
+        <div class="muted" style="margin-top:8px;">${escapeHtml(L.availableRepos)} (${availableCount})</div>
+        ${availableRepoRows || `<div class="empty">${escapeHtml(L.noAvailableRepos)}</div>`}
+        ${missingRepoRows ? `<div class="muted" style="margin-top:8px;">${escapeHtml(L.missingRepos)} (${missingCount})</div>${missingRepoRows}` : ""}
+      </div>
+    </details>
+    <details>
+      <summary>${escapeHtml(L.agentGroup)}</summary>
+      <div class="actions">
+        <button data-command="adaptiveKg.enableCodexMcp" data-refresh="true">${escapeHtml(L.enableMcp)}</button>
+        <button data-command="adaptiveKg.uninstallAgentMcp" data-refresh="true">${escapeHtml(L.uninstallMcp)}</button>
+        <button data-command="adaptiveKg.openAgentProtocol">${escapeHtml(L.openProtocol)}</button>
+      </div>
+    </details>
+    <details>
+      <summary>${escapeHtml(L.maintenanceGroup)}</summary>
+      <div class="actions">
+        <button data-command="adaptiveKg.reviewPendingUpdates" data-refresh="true">${escapeHtml(L.reviewUpdates)}</button>
+        <button data-command="adaptiveKg.startApiServer">Start API Server</button>
+        <button data-command="adaptiveKg.evaluateLocalModel">Evaluate Local Model</button>
+      </div>
+    </details>
     <div class="card">
       <div class="muted" style="margin-bottom:6px;">${escapeHtml(L.nodeTypes)}</div>
       ${typeRows || `<div class="muted">${escapeHtml(L.noTypes)}</div>`}
@@ -1198,6 +1440,22 @@ function escapeHtml(value) {
     '"': "&quot;",
     "'": "&#39;"
   }[char]));
+}
+
+function renderRepoRows(repos, className) {
+  return repos.map((repo) => {
+    const stateClass = repo.state === "ready" ? "" : " missing";
+    const label = repo.linked ? "linked" : repo.state;
+    return `
+      <div class="repo-item">
+        <div class="repo-title">
+          <span>${escapeHtml(repo.name || path.basename(repo.root || ""))}</span>
+          <span class="repo-state${stateClass}">${escapeHtml(label)}</span>
+        </div>
+        <div class="repo-path">${escapeHtml(repo.root || "")}</div>
+      </div>
+    `;
+  }).join("");
 }
 
 function t(key) {
@@ -1246,6 +1504,30 @@ function mcpAgentOptions(workspaceRoot) {
       configPath: path.join(userHomeDir(), ".gemini", "antigravity", "mcp_config.json"),
       format: "mcpJson",
       instructionFiles: [path.join(workspaceRoot, "GEMINI.md")]
+    },
+    {
+      // Kimi CLI: https://moonshotai.github.io/kimi-cli/en/customization/mcp.html
+      // Standard mcpServers JSON at ~/.kimi/mcp.json. No project instruction-file
+      // convention is documented, so the MCP server's own initialize instructions
+      // are what steer the agent toward the graph.
+      id: "kimi-cli",
+      label: "Kimi CLI (user/global)",
+      scope: "user ~/.kimi/mcp.json",
+      configPath: path.join(userHomeDir(), ".kimi", "mcp.json"),
+      format: "mcpJson",
+      instructionFiles: []
+    },
+    {
+      // Kimi Code CLI uses $KIMI_CODE_HOME/mcp.json (default ~/.kimi-code/mcp.json).
+      id: "kimi-code",
+      label: "Kimi Code (user/global)",
+      scope: "user ~/.kimi-code/mcp.json",
+      configPath: path.join(
+        process.env.KIMI_CODE_HOME || path.join(userHomeDir(), ".kimi-code"),
+        "mcp.json"
+      ),
+      format: "mcpJson",
+      instructionFiles: []
     }
   ];
 }
@@ -1455,18 +1737,85 @@ function userHomeDir() {
   return os.homedir() || process.env.HOME || process.env.USERPROFILE || "";
 }
 
+function getPythonRuntime(workspaceRoot) {
+  try {
+    return resolvePythonRuntime(workspaceRoot);
+  } catch (error) {
+    output.appendLine(`Adaptive KG runtime error: ${error.message}`);
+    output.show(true);
+    vscode.window.showErrorMessage(error.message);
+    return null;
+  }
+}
+
+// Stage the bundled Python source into a version-independent location.
+//
+// VS Code installs extensions into a version-pinned directory
+// (e.g. .../yijunsun.adaptive-kg-rag-0.1.2/), so any MCP config that points at
+// __dirname breaks on the next upgrade until the user re-runs "Enable MCP".
+// globalStorageUri is keyed by extension id (not version), so a copy there stays
+// at a stable path while we refresh its contents whenever the version changes.
+function ensureStableRuntime(context) {
+  const bundledRoot = path.join(__dirname, "python");
+  const bundledSrc = path.join(bundledRoot, "src");
+  if (!fs.existsSync(path.join(bundledSrc, "adaptive_kg"))) {
+    // Dev checkout without a bundled runtime; fall back to other candidates.
+    return null;
+  }
+  const version =
+    (context.extension && context.extension.packageJSON && context.extension.packageJSON.version) || "0";
+  const runtimeRoot = path.join(context.globalStorageUri.fsPath, "runtime");
+  const runtimeSrc = path.join(runtimeRoot, "src");
+  const marker = path.join(runtimeRoot, ".bundled-version");
+  let staged = "";
+  try {
+    staged = fs.readFileSync(marker, "utf-8").trim();
+  } catch (_) {
+    staged = "";
+  }
+  if (staged !== version || !fs.existsSync(path.join(runtimeSrc, "adaptive_kg"))) {
+    fs.rmSync(runtimeSrc, { recursive: true, force: true });
+    fs.mkdirSync(runtimeSrc, { recursive: true });
+    copyDirSync(bundledSrc, runtimeSrc);
+    fs.writeFileSync(marker, version, "utf-8");
+    if (output) output.appendLine(`Adaptive KG staged runtime ${version} at ${runtimeRoot}`);
+  }
+  return runtimeRoot;
+}
+
+function copyDirSync(src, dest) {
+  fs.mkdirSync(dest, { recursive: true });
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    if (entry.name === "__pycache__") continue;
+    const from = path.join(src, entry.name);
+    const to = path.join(dest, entry.name);
+    if (entry.isDirectory()) {
+      copyDirSync(from, to);
+    } else if (entry.isFile()) {
+      fs.copyFileSync(from, to);
+    }
+  }
+}
+
 function resolvePythonRuntime(workspaceRoot) {
   const config = vscode.workspace.getConfiguration("adaptiveKg");
   const configuredRoot = String(config.get("sourceRoot", "") || "").trim();
-  const candidates = [
+  const candidates = uniqueStrings([
     configuredRoot,
     workspaceRoot,
-    path.join(__dirname, "python"),
-    path.resolve(__dirname, "..")
-  ].filter(Boolean).map((item) => path.resolve(item));
+    stableRuntimeRoot,
+    path.join(__dirname, "python")
+  ].filter(Boolean).map((item) => path.resolve(item)));
   const sourceRoot = candidates.find((candidate) => {
     return fs.existsSync(path.join(candidate, "src", "adaptive_kg"));
-  }) || candidates[candidates.length - 1];
+  });
+  if (!sourceRoot) {
+    const searched = candidates.length ? candidates.join(", ") : "(none)";
+    throw new Error(
+      "Adaptive KG Python runtime was not found. Set adaptiveKg.sourceRoot to the KG-RAG-CodeKG repo, " +
+      "or install a VSIX that bundles extension/python/src/adaptive_kg. Searched: " + searched
+    );
+  }
   const pythonPath = path.join(sourceRoot, "src");
   const existingPythonPath = process.env.PYTHONPATH || "";
   return {
@@ -1474,11 +1823,30 @@ function resolvePythonRuntime(workspaceRoot) {
     cwd: sourceRoot,
     env: {
       ...process.env,
+      ...embeddingEnv(),
       PYTHONPATH: existingPythonPath
         ? `${pythonPath}${path.delimiter}${existingPythonPath}`
         : pythonPath
     }
   };
+}
+
+function embeddingEnv() {
+  const config = vscode.workspace.getConfiguration("adaptiveKg");
+  const provider = String(config.get("embeddingProvider", "hashing") || "hashing").trim();
+  const model = String(config.get("embeddingModel", "") || "").trim();
+  const env = {};
+  if (provider && provider !== "hashing") {
+    env.ADAPTIVE_KG_EMBEDDING_PROVIDER = provider;
+  }
+  if (model) {
+    env.ADAPTIVE_KG_EMBEDDING_MODEL = model;
+  }
+  return env;
+}
+
+function uniqueStrings(values) {
+  return [...new Set(values)];
 }
 
 function maybeBootstrapAdaptiveKgArgs(args, sourceRoot) {

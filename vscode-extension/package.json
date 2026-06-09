@@ -2,12 +2,15 @@
   "name": "adaptive-kg-rag",
   "displayName": "Adaptive KG-RAG",
   "description": "Local-first knowledge graph repo memory for coding agents, with VS Code, MCP, CLI, and graph explorer support.",
-  "version": "0.1.0",
+  "version": "0.1.3",
   "publisher": "YijunSun",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/YijunSun/KG-RAG-CodeKG"
+  },
+  "scripts": {
+    "vscode:prepublish": "node scripts/stage-python.js"
   },
   "keywords": [
     "knowledge graph",
@@ -32,10 +35,14 @@
     "Other"
   ],
   "activationEvents": [
+    "onStartupFinished",
     "onView:adaptiveKg.sidebar",
     "onCommand:adaptiveKg.indexWorkspace",
     "onCommand:adaptiveKg.rebuildWorkspace",
     "onCommand:adaptiveKg.queryWorkspace",
+    "onCommand:adaptiveKg.linkRepo",
+    "onCommand:adaptiveKg.unlinkRepo",
+    "onCommand:adaptiveKg.showLinkedRepos",
     "onCommand:adaptiveKg.enableCodexMcp",
     "onCommand:adaptiveKg.uninstallAgentMcp",
     "onCommand:adaptiveKg.showGraphStatus",
@@ -78,6 +85,18 @@
       {
         "command": "adaptiveKg.queryWorkspace",
         "title": "Adaptive KG: Query Workspace Graph"
+      },
+      {
+        "command": "adaptiveKg.linkRepo",
+        "title": "Adaptive KG: Choose One Indexed Repo to Link"
+      },
+      {
+        "command": "adaptiveKg.unlinkRepo",
+        "title": "Adaptive KG: Remove Selected Repo Link"
+      },
+      {
+        "command": "adaptiveKg.showLinkedRepos",
+        "title": "Adaptive KG: Show Linked Repos"
       },
       {
         "command": "adaptiveKg.enableCodexMcp",
@@ -128,6 +147,32 @@
           "type": "string",
           "default": "",
           "description": "Optional path to the Adaptive KG source repo. Leave empty to use the current workspace when it contains src/adaptive_kg."
+        },
+        "adaptiveKg.embeddingProvider": {
+          "type": "string",
+          "enum": [
+            "hashing",
+            "sentence-transformers",
+            "openai",
+            "gemini",
+            "openrouter",
+            "custom"
+          ],
+          "enumDescriptions": [
+            "Offline deterministic hashing (default, zero dependencies, private, no semantics)",
+            "Local semantic embeddings via sentence-transformers (MiniLM); free and private but needs the 'embed' extra installed; falls back to hashing if unavailable",
+            "OpenAI embeddings API — sends code to OpenAI; needs OPENAI_API_KEY",
+            "Google Gemini embeddings API — sends code to Google; needs GEMINI_API_KEY",
+            "OpenRouter embeddings API — sends code to OpenRouter (note: unreliable for code-sized batches)",
+            "Custom OpenAI-compatible endpoint"
+          ],
+          "default": "hashing",
+          "markdownDescription": "Embedding provider for indexing/retrieval. **Privacy note:** `hashing` and `sentence-transformers` run fully locally — your code never leaves the machine. The API providers (`openai`/`gemini`/`openrouter`/`custom`) send code snippets to a third party and are subject to its rate limits. `sentence-transformers` gives real semantic retrieval for free locally (recommended); it falls back to `hashing` if the model isn't installed."
+        },
+        "adaptiveKg.embeddingModel": {
+          "type": "string",
+          "default": "",
+          "description": "Optional embedding model override (e.g. sentence-transformers/all-MiniLM-L6-v2, text-embedding-3-small). Leave empty for the provider default."
         },
         "adaptiveKg.language": {
           "type": "string",
