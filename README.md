@@ -41,16 +41,22 @@ files only when graph evidence is missing or needs verification.
 
 - VS Code beta extension with sidebar status, graph explorer, indexing, query,
   MCP setup, uninstall, pending updates, and graph audit prompt generation.
-- Stdio MCP server for Codex, Claude Code, Cursor, Antigravity, and other
+- Stdio MCP server for Codex, Claude Code, Cursor, Antigravity, Kimi, and other
   MCP-capable coding agents.
+- Static symbol/edge extraction for Python, JavaScript/TypeScript, Java, and
+  C/C++ (functions, structs/unions/enums, typedefs, macros, `#include` edges,
+  intra-file calls).
+- Hybrid retrieval: graph search blends dense (vector) and sparse (lexical)
+  scoring, then expands the subgraph; it falls back to flat vector chunk RAG
+  when the graph is empty or low-confidence.
 - CLI for indexing, querying, status checks, stale-path deletion, and pending
   update review.
 - Optional local HTTP API for editor/provider integrations.
 - Agent-readable export under `.adaptive_kg/` with `nodes.jsonl`,
   `edges.jsonl`, `MANIFEST.md`, `AGENT_PROTOCOL.md`, and ignored artifact notes.
-- Offline deterministic hashing encoder by default; optional embedding backend
-  support for OpenAI, Gemini, OpenRouter/OpenAI-compatible endpoints, or local
-  sentence-transformers.
+- Offline deterministic hashing encoder by default; optional **local semantic
+  embeddings via sentence-transformers** (MiniLM) with graceful fallback, plus
+  OpenAI, Gemini, and OpenRouter/OpenAI-compatible API backends.
 - Ignore rules for generated artifacts, caches, build outputs, result folders,
   and repo-specific noise.
 - MIT license.
@@ -302,9 +308,19 @@ This means the project is usable without API keys and without a GPU.
 Optional embedding providers can improve fuzzy semantic retrieval, but they are
 not required for MCP mode:
 
+For code, the graph's edge structure (calls, imports, includes) carries most of
+the retrieval signal, so the local providers are usually the right default; API
+embeddings mainly help fuzzy natural-language queries. **Privacy:** `hashing`
+and `sentence-transformers` run entirely on your machine; the API providers send
+code snippets to a third party and are subject to its rate limits.
+
 ```bash
-# Default local mode
+# Default local mode (offline, deterministic, private)
 ADAPTIVE_KG_EMBEDDING_PROVIDER=hashing
+
+# Local semantic embeddings (free, private; needs `pip install -e .[embed]`)
+ADAPTIVE_KG_EMBEDDING_PROVIDER=sentence-transformers
+ADAPTIVE_KG_EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
 
 # OpenAI embeddings
 ADAPTIVE_KG_EMBEDDING_PROVIDER=openai

@@ -15,10 +15,12 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .agent_export import export_agent_graph
+from .baselines import FlatVectorChunkRetriever
 from .code_graph import CodeGraphIndexer, IndexStats
 from .code_quality import evaluate_code_quality
 from .encoder import TextEncoder, create_text_encoder, encoder_profile
 from .graph import InMemoryKG, KGEdge, KGNode
+from .links import add_link, link_status, read_registry, register_indexed_repo, remove_link
 from .retriever import GraphRetriever, RetrievalHit
 
 
@@ -31,6 +33,12 @@ DEFAULT_PAYLOAD_DESCRIPTION_CHARS = 1_600
 DEFAULT_PAYLOAD_METADATA_CHARS = 600
 DEFAULT_CONTEXT_WINDOW_TOKENS = 100_000_000
 EMBEDDING_PROFILE_META = "embedding_profile"
+# Hybrid flat-RAG fallback: when graph retrieval is empty or its best score is
+# below this threshold, also pull raw file chunks (flat vector RAG) and fuse
+# them into the response so weak-graph queries still get useful context.
+DEFAULT_FLAT_FALLBACK_SCORE = 0.15
+DEFAULT_FLAT_FALLBACK_CHUNKS = 5
+DEFAULT_FLAT_CHUNK_PREVIEW_CHARS = 800
 
 
 class KGService:
@@ -76,6 +84,7 @@ class KGService:
         if agent_export:
             export_manifest = export_agent_graph(graph, root_path, graph_file.parent)
         self._cache_graph(graph_file, graph)
+        registry_record = register_indexed_repo(root_path, graph_path=graph_file)
 
         return {
             "root": str(root_path),
@@ -85,6 +94,7 @@ class KGService:
             "stats": _stats_payload(stats),
             "agent_export": export_manifest,
             "embedding_profile": embedding_profile,
+            "registry_record": registry_record,
         }
 
     def query(
@@ -100,6 +110,9 @@ class KGService:
         max_subgraph_nodes: int = DEFAULT_MAX_SUBGRAPH_NODES,
         max_subgraph_edges: int = DEFAULT_MAX_SUBGRAPH_EDGES,
         max_payload_tokens: int = DEFAULT_MAX_PAYLOAD_TOKENS,
+        flat_fallback: bool = True,
+        flat_fallback_threshold: float = DEFAULT_FLAT_FALLBACK_SCORE,
+        flat_fallback_chunks: int = DEFAULT_FLAT_FALLBACK_CHUNKS,
     ) -> dict[str, Any]:
         if not query.strip():
             raise ValueError("query is required")
@@ -127,6 +140,14 @@ class KGService:
             retained,
             seed_scores={hit.node.id: hit.score for hit in hits},
         )
+        flat_fallback_payload = self._maybe_flat_fallback(
+            query,
+            hits,
+            root_path=root_path,
+            enabled=flat_fallback,
+            threshold=flat_fallback_threshold,
+            top_k=flat_fallback_chunks,
+        )
         hit_payloads = _fit_hit_payloads_to_budget(
             [_hit_payload(rank, hit) for rank, hit in enumerate(hits, start=1)],
             max_payload_tokens=max_payload_tokens,
@@ -146,6 +167,7 @@ class KGService:
             "graph_path": str(graph_file),
             "embedding_profile": embedding_profile["active_profile"],
             "hits": hit_payloads,
+            "flat_fallback": flat_fallback_payload,
             "subgraph": {
                 "nodes": packed["nodes"],
                 "edges": packed["edges"],
@@ -166,6 +188,50 @@ class KGService:
                     "skipped_edges": packed["skipped_edges"],
                 },
             },
+        }
+
+    def _maybe_flat_fallback(
+        self,
+        query: str,
+        hits: list[RetrievalHit],
+        *,
+        root_path: Path | None,
+        enabled: bool,
+        threshold: float,
+        top_k: int,
+    ) -> dict[str, Any]:
+        """Fuse flat vector chunk RAG when graph retrieval is weak.
+
+        Graph retrieval stays primary. We only read+embed raw file chunks when
+        the graph returns no hits or its best score is below ``threshold``, so
+        strong-graph queries pay no extra cost.
+        """
+        top_score = float(hits[0].score) if hits else 0.0
+        base = {"triggered": False, "top_graph_score": round(top_score, 4), "chunks": []}
+        if not enabled:
+            return {**base, "reason": "disabled"}
+        if root_path is None:
+            return {**base, "reason": "no_root"}
+        if hits and top_score >= threshold:
+            return {**base, "reason": "graph_sufficient"}
+        flat = FlatVectorChunkRetriever.from_root(root_path, encoder=self.encoder)
+        flat_hits = flat.search(query, top_k=top_k)
+        chunks = [
+            {
+                "rank": rank,
+                "chunk_id": hit.chunk.id,
+                "score": round(float(hit.score), 4),
+                "preview": hit.chunk.text[:DEFAULT_FLAT_CHUNK_PREVIEW_CHARS],
+            }
+            for rank, hit in enumerate(flat_hits, start=1)
+            if hit.score > 0
+        ]
+        return {
+            "triggered": True,
+            "reason": "no_graph_hits" if not hits else "low_graph_score",
+            "threshold": threshold,
+            "top_graph_score": round(top_score, 4),
+            "chunks": chunks,
         }
 
     def delete_path(
@@ -281,7 +347,33 @@ class KGService:
                 "max_payload_tokens": DEFAULT_MAX_PAYLOAD_TOKENS,
             },
             "manifest": manifest,
+            "links": self.links(root=root_path, action="status"),
         }
+
+    def links(
+        self,
+        *,
+        root: str | Path,
+        action: str = "status",
+        target_root: str | Path | None = None,
+    ) -> dict[str, Any]:
+        root_path = Path(root).resolve()
+        if action in {"status", "list"}:
+            result = link_status(root_path)
+            if action == "list":
+                result["registry"] = read_registry()
+            return result
+        if action == "add":
+            if target_root is None:
+                raise ValueError("target_root is required for links add")
+            add_link(root_path, target_root)
+            return link_status(root_path)
+        if action in {"remove", "delete"}:
+            if target_root is None:
+                raise ValueError("target_root is required for links remove")
+            remove_link(root_path, target_root)
+            return link_status(root_path)
+        raise ValueError(f"unsupported links action: {action}")
 
     def code_quality(
         self,
@@ -413,6 +505,12 @@ def make_handler(service: KGService) -> type[BaseHTTPRequestHandler]:
                     result = service.summary(root=payload.get("root"), graph_path=payload.get("graph_path"))
                 elif parsed.path == "/v1/status":
                     result = service.status(root=payload["root"], graph_path=payload.get("graph_path"))
+                elif parsed.path == "/v1/links":
+                    result = service.links(
+                        root=payload["root"],
+                        action=payload.get("action", "status"),
+                        target_root=payload.get("target_root"),
+                    )
                 elif parsed.path == "/v1/quality":
                     result = service.code_quality(
                         root=payload["root"],

@@ -32,6 +32,14 @@ DEFAULT_EXTENSIONS = {
     ".ts",
     ".tsx",
     ".java",
+    ".c",
+    ".h",
+    ".cpp",
+    ".cc",
+    ".cxx",
+    ".hpp",
+    ".hh",
+    ".hxx",
 }
 FILE_DESCRIPTION_PREVIEW_CHARS = 4_000
 
@@ -219,6 +227,10 @@ class CodeGraphIndexer:
                 java_nodes, java_edges = _java_symbol_candidates(rel, text, file_id)
                 nodes.extend(java_nodes)
                 edges.extend(java_edges)
+            elif path.suffix in C_EXTENSIONS:
+                c_nodes, c_edges = _c_symbol_candidates(rel, text, file_id)
+                nodes.extend(c_nodes)
+                edges.extend(c_edges)
 
             for node in nodes[node_start:]:
                 if node.metadata.get("path") == rel:
@@ -235,8 +247,10 @@ class CodeGraphIndexer:
         edges.extend(_python_cross_file_edges(root, py_files, nodes_by_id))
         js_files = [path for path in indexable_files if path.suffix in JS_EXTENSIONS]
         edges.extend(_javascript_cross_file_edges(root, js_files, nodes_by_id))
+        c_files = [path for path in indexable_files if path.suffix in C_EXTENSIONS]
+        edges.extend(_c_cross_file_edges(root, c_files, nodes_by_id))
         for edge in edges:
-            if edge.metadata.get("resolver") in {"cross_file", "js_relative"}:
+            if edge.metadata.get("resolver") in {"cross_file", "js_relative", "c_include"}:
                 edge.metadata.setdefault("source_path", _edge_source_path(edge.src_external_id))
         return nodes, edges
 
@@ -1028,3 +1042,240 @@ def _java_type_refs(return_type: str, params: str) -> set[str]:
         if name not in {"String", "Integer", "Long", "Boolean", "Double", "Float", "Short", "Byte", "Void"}:
             refs.add(name)
     return refs
+
+
+# ---------------------------------------------------------------------------
+# C / C++ symbol extraction.
+#
+# Like the Java extractor above this is intentionally regex-based: good enough
+# for function/struct/include/call-scale graphing of large C codebases, but not
+# a substitute for clang or tree-sitter. It recognizes function definitions,
+# struct/union/enum/typedef declarations, macros, system #include imports, and
+# unambiguous intra-file call edges; local "header.h" includes become file->file
+# INCLUDES edges in the cross-file pass.
+# ---------------------------------------------------------------------------
+C_EXTENSIONS = {".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx"}
+
+_C_INCLUDE_RE = re.compile(r'^[ \t]*#\s*include\s+([<"])([^>"\n]+)[>"]', re.MULTILINE)
+_C_DEFINE_RE = re.compile(r'^[ \t]*#\s*define\s+([A-Za-z_]\w*)', re.MULTILINE)
+_C_RECORD_RE = re.compile(r'\b(struct|union|enum)\s+([A-Za-z_]\w*)\s*\{')
+_C_TYPEDEF_BRACED_RE = re.compile(
+    r'\btypedef\s+(?:struct|union|enum)\b[^{};]*\{[^{}]*\}\s*([A-Za-z_]\w*)\s*;',
+    re.S,
+)
+_C_TYPEDEF_SIMPLE_RE = re.compile(r'\btypedef\s+[^;{}]+?\b([A-Za-z_]\w*)\s*;')
+_C_FUNC_RE = re.compile(
+    r'(?P<ret>(?:\b[A-Za-z_]\w*\b[\s\*]+){1,6})'
+    r'(?P<name>[A-Za-z_]\w*)\s*'
+    r'\((?P<params>[^;{}]*)\)\s*'
+    r'\{'
+)
+_C_CALL_RE = re.compile(r'\b([A-Za-z_]\w*)\s*\(')
+_C_KEYWORDS = {
+    "if", "for", "while", "switch", "return", "sizeof", "do", "else", "case",
+    "static", "inline", "extern", "const", "volatile", "register", "struct",
+    "union", "enum", "typedef", "goto", "break", "continue", "default", "void",
+    "signed", "unsigned", "_Generic", "_Static_assert", "alignof", "defined",
+    "__attribute__", "__asm__", "asm",
+}
+
+
+def _strip_c_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
+    return re.sub(r"//.*", "", text)
+
+
+def _c_symbol_candidates(
+    rel: str,
+    text: str,
+    file_id: str,
+) -> tuple[list[NodeCandidate], list[EdgeCandidate]]:
+    nodes: list[NodeCandidate] = []
+    edges: list[EdgeCandidate] = []
+    stripped = _strip_c_comments(text)
+    lines = text.splitlines()
+
+    # System includes -> Module IMPORTS. Local ("...") includes become
+    # file->file INCLUDES edges in the cross-file pass.
+    seen_modules: set[str] = set()
+    for match in _C_INCLUDE_RE.finditer(stripped):
+        if match.group(1) != "<":
+            continue
+        name = match.group(2)
+        module_id = f"module:{name}"
+        if module_id in seen_modules:
+            continue
+        seen_modules.add(module_id)
+        nodes.append(NodeCandidate("Module", name, f"System C/C++ header {name}", module_id))
+        edges.append(EdgeCandidate(file_id, module_id, "IMPORTS"))
+
+    # Macros (#define).
+    for match in _C_DEFINE_RE.finditer(stripped):
+        name = match.group(1)
+        line = _line_number(stripped, match.start())
+        external_id = f"symbol:{rel}:{name}"
+        nodes.append(
+            NodeCandidate(
+                type="Macro",
+                name=name,
+                description=f"C/C++ macro {name} in {rel}:{line}.",
+                external_id=external_id,
+                metadata={"path": rel, "qualname": name, "start": line, "language": "c"},
+            )
+        )
+        edges.append(EdgeCandidate(file_id, external_id, "DEFINES"))
+
+    # struct / union / enum definitions.
+    for match in _C_RECORD_RE.finditer(stripped):
+        kind, name = match.group(1), match.group(2)
+        line = _line_number(stripped, match.start())
+        external_id = f"symbol:{rel}:{kind} {name}"
+        node_type = {"struct": "Struct", "union": "Union", "enum": "Enum"}[kind]
+        nodes.append(
+            NodeCandidate(
+                type=node_type,
+                name=name,
+                description=f"C/C++ {kind} {name} in {rel}:{line}.",
+                external_id=external_id,
+                metadata={"path": rel, "qualname": name, "start": line, "language": "c"},
+            )
+        )
+        edges.append(EdgeCandidate(file_id, external_id, "DEFINES"))
+
+    # typedefs (braced struct/union/enum aliases, then simple aliases).
+    seen_typedefs: set[str] = set()
+    for regex in (_C_TYPEDEF_BRACED_RE, _C_TYPEDEF_SIMPLE_RE):
+        for match in regex.finditer(stripped):
+            name = match.group(1)
+            if name in seen_typedefs:
+                continue
+            seen_typedefs.add(name)
+            line = _line_number(stripped, match.start())
+            external_id = f"symbol:{rel}:typedef {name}"
+            nodes.append(
+                NodeCandidate(
+                    type="Type",
+                    name=name,
+                    description=f"C/C++ typedef {name} in {rel}:{line}.",
+                    external_id=external_id,
+                    metadata={"path": rel, "qualname": name, "start": line, "language": "c"},
+                )
+            )
+            edges.append(EdgeCandidate(file_id, external_id, "DEFINES"))
+
+    # Function definitions. Blank preprocessor directives first so function-like
+    # macro bodies don't masquerade as definitions.
+    code_text = re.sub(r"(?m)^[ \t]*#.*$", "", stripped)
+    func_by_name: dict[str, list[str]] = {}
+    func_bodies: list[tuple[str, str, int, int]] = []
+    seen_funcs: set[str] = set()
+    for match in _C_FUNC_RE.finditer(code_text):
+        name = match.group("name")
+        if name in _C_KEYWORDS:
+            continue
+        external_id = f"symbol:{rel}:{name}"
+        brace = match.end() - 1
+        body_end = _matching_brace(code_text, brace)
+        start_line = _line_number(code_text, match.start())
+        end_line = _line_number(code_text, body_end)
+        ret = match.group("ret").strip()
+        func_by_name.setdefault(name, []).append(external_id)
+        func_bodies.append((external_id, name, brace + 1, body_end))
+        if external_id in seen_funcs:
+            continue
+        seen_funcs.add(external_id)
+        snippet = "\n".join(lines[max(0, start_line - 1): min(len(lines), start_line + 40)])
+        nodes.append(
+            NodeCandidate(
+                type="Function",
+                name=name,
+                description=(
+                    f"C/C++ function {name} in {rel}:{start_line}-{end_line}.\n"
+                    f"Signature: {ret} {name}({match.group('params').strip()})\n"
+                    f"Source:\n{snippet[:FILE_DESCRIPTION_PREVIEW_CHARS]}"
+                ),
+                external_id=external_id,
+                metadata={
+                    "path": rel,
+                    "qualname": name,
+                    "start": start_line,
+                    "end": end_line,
+                    "language": "c",
+                    "embedding_text": f"C function {name} {rel} {ret} {match.group('params').strip()}",
+                },
+            )
+        )
+        edges.append(EdgeCandidate(file_id, external_id, "DEFINES"))
+
+    # Intra-file call edges (only when the callee name resolves uniquely).
+    for caller_id, caller_name, body_start, body_end in func_bodies:
+        body = code_text[body_start:body_end]
+        seen_calls: set[str] = set()
+        for match in _C_CALL_RE.finditer(body):
+            callee_name = match.group(1)
+            if callee_name in _C_KEYWORDS or callee_name == caller_name:
+                continue
+            targets = func_by_name.get(callee_name, [])
+            if len(targets) != 1:
+                continue
+            target_id = targets[0]
+            if target_id != caller_id and target_id not in seen_calls:
+                seen_calls.add(target_id)
+                edges.append(
+                    EdgeCandidate(
+                        caller_id, target_id, "CALLS",
+                        confidence=0.7, metadata={"resolver": "c_same_file"},
+                    )
+                )
+
+    return nodes, edges
+
+
+def _c_cross_file_edges(
+    root: Path,
+    c_files: list[Path],
+    known_node_ids: set[str],
+) -> list[EdgeCandidate]:
+    rels = {path.relative_to(root).as_posix() for path in c_files}
+    by_basename: dict[str, list[str]] = {}
+    for rel in rels:
+        by_basename.setdefault(Path(rel).name, []).append(rel)
+    edges: list[EdgeCandidate] = []
+    for path in c_files:
+        rel = path.relative_to(root).as_posix()
+        src_id = f"file:{rel}"
+        if src_id not in known_node_ids:
+            continue
+        stripped = _strip_c_comments(_read_text(path))
+        seen: set[str] = set()
+        for match in _C_INCLUDE_RE.finditer(stripped):
+            if match.group(1) != '"':
+                continue
+            target = _resolve_c_include(rel, match.group(2), rels, by_basename)
+            if target is not None and target != rel and target not in seen:
+                seen.add(target)
+                edges.append(
+                    EdgeCandidate(
+                        src_id, f"file:{target}", "INCLUDES",
+                        confidence=0.85, metadata={"resolver": "c_include"},
+                    )
+                )
+    return edges
+
+
+def _resolve_c_include(
+    rel: str,
+    include: str,
+    rels: set[str],
+    by_basename: dict[str, list[str]],
+) -> str | None:
+    direct = Path(os.path.normpath(Path(rel).parent / include)).as_posix()
+    if direct in rels:
+        return direct
+    if include in rels:
+        return include
+    # Fall back to a unique basename match (common with -I include dirs).
+    candidates = by_basename.get(Path(include).name, [])
+    if len(candidates) == 1:
+        return candidates[0]
+    return None

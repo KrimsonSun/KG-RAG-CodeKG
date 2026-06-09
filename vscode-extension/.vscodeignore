@@ -1,3 +1,6 @@
 node_modules/
 .vscode/
 *.vsix
+scripts/
+python/**/__pycache__/
+python/**/*.pyc
