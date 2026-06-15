@@ -15,7 +15,7 @@ and project notes live.
 > Public beta. The default mode is offline Hash/KG retrieval with no API key.
 > Optional embedding providers can be enabled for quality experiments.
 
-![Adaptive KG-RAG promo](assets/adaptive-kg-promo.png)
+![Adaptive KG-RAG overview](assets/adaptive-kg-overview.png)
 
 ## Why This Exists
 
